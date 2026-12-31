@@ -1,0 +1,59 @@
+name: Build Mystify iOS (.ipa)
+
+on:
+  push:
+    branches:
+      - ios-port
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Optional iOS Bundle Identifier override"
+        required: false
+        default: "com.mystify.ios"
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain with iOS target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ios-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ios-cargo-
+
+      - name: Run Rust FFI unit tests (macOS host)
+        run: cargo test -p mystify-ios
+
+      - name: Build unsigned iOS IPA
+        env:
+          BUNDLE_ID: ${{ github.event.inputs.bundle_id }}
+        run: |
+          if [[ -n "$BUNDLE_ID" && "$BUNDLE_ID" != "com.mystify.ios" ]]; then
+            sed -i '' "s/com\.mystify\.ios/$BUNDLE_ID/g" ios/MystifyiOS/MystifyiOS.xcodeproj/project.pbxproj
+          fi
+          bash ios/scripts/build-unsigned-ipa.sh
+
+      - name: Upload MystifyiOS-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MystifyiOS-unsigned-ipa
+          path: |
+            dist/MystifyiOS-unsigned.ipa
+            dist/MystifyiOS-unsigned.ipa.sha256
+          retention-days: 14

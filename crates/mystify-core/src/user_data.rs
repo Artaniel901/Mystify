@@ -18,9 +18,9 @@ use std::sync::OnceLock;
 fn system_dir(name: &str) -> PathBuf {
     #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let base = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| Path::new(&h).join("Library/Application Support"));
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
     let base = {
         let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))
@@ -31,8 +31,17 @@ const OLD: &str = "rustify";
 const PREVIOUS: &str = "stopify";
 const NAMES: [&str; 3] = ["mystify", PREVIOUS, OLD];
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static DATA_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Pins the user-data directory for sandboxed platforms (such as iOS) before any session/cache I/O.
+pub fn set_data_dir_override(path: PathBuf) {
+    let _ = DATA_DIR_OVERRIDE.set(path);
+}
 
 pub fn data_dir() -> PathBuf {
+    if let Some(dir) = DATA_DIR_OVERRIDE.get() {
+        return dir.clone();
+    }
     system_dir(NAMES[ACTIVE.load(Ordering::Relaxed)])
 }
 

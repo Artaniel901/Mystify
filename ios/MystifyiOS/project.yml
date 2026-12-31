@@ -1,0 +1,48 @@
+name: MystifyiOS
+options:
+  bundleIdPrefix: com.mystify
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: "NO"
+    MARKETING_VERSION: "0.10.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  MystifyiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mystify.ios
+        PRODUCT_NAME: Mystify
+        INFOPLIST_FILE: Sources/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/MystifyiOS-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../../crates/mystify-ios/include"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Frameworks/$(PLATFORM_NAME)"
+          - "$(SRCROOT)/Frameworks"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lmystify_ios"
+          - "-framework AudioToolbox"
+          - "-framework AVFoundation"
+          - "-framework CFNetwork"
+          - "-framework CoreAudio"
+          - "-framework CoreFoundation"
+          - "-framework MediaPlayer"
+          - "-framework SafariServices"
+          - "-framework Security"
+          - "-framework SystemConfiguration"
+          - "-lresolv"
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

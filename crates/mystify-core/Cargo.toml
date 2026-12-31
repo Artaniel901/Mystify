@@ -33,3 +33,8 @@ zeroize = "1"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
 zeroize = "1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+security-framework = "3.7"
+zeroize = "1"

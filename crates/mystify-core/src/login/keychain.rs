@@ -13,6 +13,7 @@ const ACCOUNT: &str = "session-key-v1";
 const AAD: &[u8] = b"stopify-session-keychain-v1";
 const KEY_LEN: usize = 32;
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+const ERR_SEC_MISSING_ENTITLEMENT: i32 = -34018;
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -109,8 +110,11 @@ fn read_keychain_key(service: &str, account: &str) -> io::Result<Option<Zeroizin
             Ok(Some(key))
         }
         Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
+        Err(err) if err.code() == ERR_SEC_MISSING_ENTITLEMENT => Err(io::Error::other(
+            "Apple Keychain missing entitlement (-34018): sign the app bundle with Xcode, Sideloadly, or SideStore",
+        )),
         Err(err) => Err(io::Error::other(format!(
-            "macOS Keychain read error ({}): {err}",
+            "Apple Keychain read error ({}): {err}",
             err.code()
         ))),
     }
@@ -118,8 +122,13 @@ fn read_keychain_key(service: &str, account: &str) -> io::Result<Option<Zeroizin
 
 fn store_keychain_key(service: &str, account: &str, key: &[u8; KEY_LEN]) -> io::Result<()> {
     set_generic_password(service, account, key).map_err(|err| {
+        if err.code() == ERR_SEC_MISSING_ENTITLEMENT {
+            return io::Error::other(
+                "Apple Keychain missing entitlement (-34018): sign the app bundle with Xcode, Sideloadly, or SideStore",
+            );
+        }
         io::Error::other(format!(
-            "macOS Keychain write error ({}): {err}",
+            "Apple Keychain write error ({}): {err}",
             err.code()
         ))
     })

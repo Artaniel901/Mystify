@@ -1,0 +1,4 @@
+module MystifyCoreFFI {
+    header "mystify_ios.h"
+    export *
+}

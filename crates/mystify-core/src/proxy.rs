@@ -107,6 +107,10 @@ impl ProxySettings {
             .tcp_nodelay(true)
             .pool_max_idle_per_host(12)
             .pool_idle_timeout(Duration::from_secs(90));
+        #[cfg(target_os = "ios")]
+        let builder = builder
+            .tls_built_in_native_certs(false)
+            .tls_built_in_webpki_certs(true);
         match self.mode {
             ProxyMode::Auto => return builder,
             ProxyMode::Off => return builder.no_proxy(),
