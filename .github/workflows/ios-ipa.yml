@@ -11,6 +11,9 @@ on:
         required: false
         default: "com.mystify.ios"
 
+permissions:
+  contents: write
+
 jobs:
   build-ios-ipa:
     runs-on: macos-15-intel
@@ -49,6 +52,24 @@ jobs:
           fi
           bash ios/scripts/build-unsigned-ipa.sh
 
+      - name: Stamp SideStore / AltStore source manifest
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, pathlib
+          ipa = pathlib.Path("dist/MystifyiOS-unsigned.ipa")
+          src = pathlib.Path("ios/altstore-source.json")
+          out = pathlib.Path("dist/altstore-source.json")
+          data = json.loads(src.read_text(encoding="utf-8"))
+          now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          size = ipa.stat().st_size
+          for app in data.get("apps", []):
+              for ver in app.get("versions", []):
+                  ver["size"] = size
+                  ver["date"] = now
+          out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          print(f"Stamped {out} (size={size}, date={now})")
+          PY
+
       - name: Upload MystifyiOS-unsigned.ipa artifact
         uses: actions/upload-artifact@v4
         with:
@@ -56,4 +77,37 @@ jobs:
           path: |
             dist/MystifyiOS-unsigned.ipa
             dist/MystifyiOS-unsigned.ipa.sha256
+            dist/altstore-source.json
           retention-days: 14
+
+      - name: Publish rolling GitHub Release (ios-latest) for SideStore / direct download
+        if: ${{ github.event.inputs.bundle_id == '' || github.event.inputs.bundle_id == 'com.mystify.ios' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHA256=$(awk '{print $1}' dist/MystifyiOS-unsigned.ipa.sha256)
+          SIZE=$(stat -f%z dist/MystifyiOS-unsigned.ipa)
+          NOTES=$(cat <<EOF
+          Automated unsigned iOS build from \`${GITHUB_SHA:0:7}\`.
+
+          - **File:** \`MystifyiOS-unsigned.ipa\` (${SIZE} bytes)
+          - **SHA-256:** \`${SHA256}\`
+          - **SideStore / AltStore Source URL:**
+            \`https://github.com/${GITHUB_REPOSITORY}/releases/download/ios-latest/altstore-source.json\`
+          EOF
+          )
+          if gh release view ios-latest >/dev/null 2>&1; then
+            gh release edit ios-latest \
+              --title "Mystify iOS Latest (v0.10.2)" \
+              --notes "$NOTES"
+          else
+            gh release create ios-latest \
+              --title "Mystify iOS Latest (v0.10.2)" \
+              --notes "$NOTES" \
+              --target "$GITHUB_SHA"
+          fi
+          gh release upload ios-latest \
+            dist/MystifyiOS-unsigned.ipa \
+            dist/MystifyiOS-unsigned.ipa.sha256 \
+            dist/altstore-source.json \
+            --clobber

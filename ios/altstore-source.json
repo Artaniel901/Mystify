@@ -1,0 +1,40 @@
+{
+  "name": "Mystify iOS",
+  "identifier": "com.mystify.ios.source",
+  "subtitle": "Native Rust + SwiftUI Spotify client with Connect, Jam, Liquid Glass & Pro DSP",
+  "description": "Official SideStore & AltStore source for Mystify iOS built automatically from GitHub Actions.",
+  "iconURL": "https://raw.githubusercontent.com/Artaniel901/Mystify/ios-port/ios/icon-1024.png",
+  "website": "https://github.com/Artaniel901/Mystify",
+  "tintColor": "#2EF2C9",
+  "featuredApps": [
+    "com.mystify.ios"
+  ],
+  "apps": [
+    {
+      "name": "Mystify",
+      "bundleIdentifier": "com.mystify.ios",
+      "developerName": "Mystify iOS (Artaniel901 fork)",
+      "subtitle": "Spotify Connect, Jam, Liquid Glass & 12-Band Pro EQ",
+      "localizedDescription": "Native iOS port of the Rust Spotify client Mystify.\n\nHighlights in v0.10.2 (v2):\n- Spotify Connect: seamless playback transfer & remote control between iPhone, PC Mystify, speakers, and TVs\n- Spotify Jam: start/join Jam sessions, invite links, live participants, host queue-only toggle & kick controls\n- Desktop-parity Liquid Glass & Flat themes (8 presets, dynamic album accent, opacity & ambient glow)\n- 6-Band Basic / 12-Band Pro Equalizer, Auto-Preamp, 8 DSP Sound Effects & Real-Time Pitch/Key Shifter (-12..+12 semitones)\n- Loudness Normalization (LUFS), 4 Shuffle Modes, Smart Crossfade, Sleep Timer, A-B Repeat, Lyric Sync Offset, What's New & Friend Activity\n- Custom Mystify app icon & in-app logo",
+      "iconURL": "https://raw.githubusercontent.com/Artaniel901/Mystify/ios-port/ios/icon-1024.png",
+      "tintColor": "#2EF2C9",
+      "category": "entertainment",
+      "versions": [
+        {
+          "version": "0.10.2",
+          "buildVersion": "2",
+          "date": "2026-04-16T00:00:00Z",
+          "localizedDescription": "v2: Spotify Connect + Jam, Liquid Glass UI & 8 themes, 12-Band Pro EQ + 8 DSP effects + Pitch Shifter, Desktop-parity Settings, What's New, Friend Activity, and custom logo.",
+          "downloadURL": "https://github.com/Artaniel901/Mystify/releases/download/ios-latest/MystifyiOS-unsigned.ipa",
+          "size": 12000000,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}

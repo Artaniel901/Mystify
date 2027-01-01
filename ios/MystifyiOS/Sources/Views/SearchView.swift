@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @EnvironmentObject private var store: MystifyStore
+    @EnvironmentObject private var theme: ThemeManager
 
     var body: some View {
         ScrollView {
@@ -60,7 +61,7 @@ struct SearchView: View {
             }
             .padding(.top, 8)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(MystifyBackdrop(dynamicColor: store.snapshot.now_playing?.accentColor))
         .navigationTitle("Search")
         .searchable(text: $store.searchQuery, prompt: "Songs, artists, albums...")
         .onSubmit(of: .search) {
@@ -95,10 +96,10 @@ struct SearchView: View {
                         Spacer()
                         Image(systemName: "play.circle.fill")
                             .font(.system(size: 36))
-                            .foregroundStyle(Color(red: 0.64, green: 0.50, blue: 1.0))
+                            .foregroundStyle(theme.activeAccent(for: store.snapshot.now_playing))
                     }
                     .padding(14)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .mystifyGlassCard(cornerRadius: 18)
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 16)

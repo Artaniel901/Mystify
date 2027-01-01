@@ -58,10 +58,13 @@ Hindari USB passthrough iPhone ke dalam VM WSM. Langsung sideload `MystifyiOS-un
 5. Di iPhone: **Settings → General → VPN & Device Management** → pilih profil developer kamu → **Trust**.
 6. Aktifkan **Settings → Privacy & Security → Developer Mode** (wajib di iOS 16+), restart iPhone bila diminta, lalu buka aplikasi **Mystify**.
 
-### Opsi 2 — SideStore / AltStore (Auto-refresh tanpa kabel tiap 7 hari)
-1. Pasang **SideStore** (butuh WireGuard local VPN sekali) atau **AltStore** dari Windows.
-2. Kirim `MystifyiOS-unsigned.ipa` ke iPhone (misalnya via Taildrop: `tailscale file cp dist\MystifyiOS-unsigned.ipa iphone182:`).
-3. Buka di SideStore/AltStore → install & sign langsung di perangkat.
+### Opsi 2 — SideStore / AltStore (Update langsung dari GitHub di iPhone, tanpa kabel PC)
+1. Pasang **SideStore** sekali saja dari PC (butuh WireGuard / StosVPN lokal di iPhone agar bisa refresh tanpa PC).
+2. Di aplikasi **SideStore** di iPhone, buka tab **Sources** → tombol **+** → tambahkan URL Source:
+   - `https://github.com/Artaniel901/Mystify/releases/download/ios-latest/altstore-source.json` (otomatis terisi ukuran byte & tanggal terbaru dari CI)
+   - Atau mirror statis: `https://raw.githubusercontent.com/Artaniel901/Mystify/ios-port/ios/altstore-source.json`
+3. Setiap kali ada commit baru di branch `ios-port`, GitHub Actions memperbarui rilis `ios-latest`, sehingga kamu cukup ketuk **Update** langsung di SideStore pada iPhone tanpa perlu colok kabel ke Windows.
+   *(Catatan: Karena pembatasan Apple ID gratis, iOS tidak bisa install `.ipa` langsung dari Safari/GitHub tanpa signer seperti SideStore/AltStore/Sideloadly; SideStore-lah yang menarik `.ipa` langsung dari GitHub dan menandatanganinya on-device.)*
 
 ---
 

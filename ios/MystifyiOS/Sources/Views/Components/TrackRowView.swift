@@ -2,13 +2,21 @@ import SwiftUI
 
 struct TrackRowView: View {
     @EnvironmentObject private var store: MystifyStore
+    @EnvironmentObject private var theme: ThemeManager
     let track: Track
     let index: Int?
     var showArtwork: Bool = true
     let onPlay: () -> Void
 
+    private var accent: Color {
+        theme.activeAccent(for: store.snapshot.now_playing)
+    }
+
     private var isCurrent: Bool {
-        store.snapshot.now_playing?.uri == track.uri
+        if store.isControllingRemote {
+            return store.connect.remote_playback?.track_uri == track.uri
+        }
+        return store.snapshot.now_playing?.uri == track.uri
     }
 
     private var isLiked: Bool {
@@ -23,7 +31,7 @@ struct TrackRowView: View {
                 } else if let idx = index {
                     Text("\(idx + 1)")
                         .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(isCurrent ? Color(red: 0.64, green: 0.50, blue: 1.0) : .secondary)
+                        .foregroundStyle(isCurrent ? accent : .secondary)
                         .frame(width: 26, alignment: .trailing)
                 }
 
@@ -32,11 +40,11 @@ struct TrackRowView: View {
                         if isCurrent {
                             Image(systemName: store.snapshot.isActivelyPlaying ? "waveform" : "pause.fill")
                                 .font(.caption)
-                                .foregroundStyle(Color(red: 0.64, green: 0.50, blue: 1.0))
+                                .foregroundStyle(accent)
                         }
                         Text(track.title)
                             .font(.body.weight(isCurrent ? .semibold : .regular))
-                            .foregroundStyle(isCurrent ? Color(red: 0.74, green: 0.62, blue: 1.0) : .primary)
+                            .foregroundStyle(isCurrent ? accent : .primary)
                             .lineLimit(1)
                     }
 

@@ -25,6 +25,10 @@
 		B00000000000000000000016 /* MiniPlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000016 /* MiniPlayerBar.swift */; };
 		B00000000000000000000017 /* TrackRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000017 /* TrackRowView.swift */; };
 		B00000000000000000000018 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000018 /* Assets.xcassets */; };
+		B00000000000000000000019 /* ThemeManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000021 /* ThemeManager.swift */; };
+		B00000000000000000000020 /* ConnectJamSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000022 /* ConnectJamSheetView.swift */; };
+		B00000000000000000000021 /* EqualizerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000023 /* EqualizerView.swift */; };
+		B00000000000000000000022 /* DiscoveryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000024 /* DiscoveryViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -49,6 +53,10 @@
 		F00000000000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F00000000000000000000019 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F00000000000000000000020 /* MystifyiOS-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "MystifyiOS-Bridging-Header.h"; sourceTree = "<group>"; };
+		F00000000000000000000021 /* ThemeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeManager.swift; sourceTree = "<group>"; };
+		F00000000000000000000022 /* ConnectJamSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectJamSheetView.swift; sourceTree = "<group>"; };
+		F00000000000000000000023 /* EqualizerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EqualizerView.swift; sourceTree = "<group>"; };
+		F00000000000000000000024 /* DiscoveryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -88,6 +96,7 @@
 			isa = PBXGroup;
 			children = (
 				F00000000000000000000002 /* MystifyModels.swift */,
+				F00000000000000000000021 /* ThemeManager.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -114,6 +123,9 @@
 				F00000000000000000000012 /* CollectionDetailView.swift */,
 				F00000000000000000000013 /* NowPlayingSheetView.swift */,
 				F00000000000000000000014 /* SettingsView.swift */,
+				F00000000000000000000022 /* ConnectJamSheetView.swift */,
+				F00000000000000000000023 /* EqualizerView.swift */,
+				F00000000000000000000024 /* DiscoveryViews.swift */,
 				G00000000000000000000006 /* Components */,
 			);
 			path = Views;
@@ -223,6 +235,10 @@
 				B00000000000000000000015 /* ArtworkView.swift in Sources */,
 				B00000000000000000000016 /* MiniPlayerBar.swift in Sources */,
 				B00000000000000000000017 /* TrackRowView.swift in Sources */,
+				B00000000000000000000019 /* ThemeManager.swift in Sources */,
+				B00000000000000000000020 /* ConnectJamSheetView.swift in Sources */,
+				B00000000000000000000021 /* EqualizerView.swift in Sources */,
+				B00000000000000000000022 /* DiscoveryViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -235,11 +251,11 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_BITCODE = NO;
 				ENABLE_TESTABILITY = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 0.10.0;
+				MARKETING_VERSION = 0.10.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -256,11 +272,11 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_BITCODE = NO;
 				ENABLE_NS_ASSERTIONS = NO;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 0.10.0;
+				MARKETING_VERSION = 0.10.2;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";

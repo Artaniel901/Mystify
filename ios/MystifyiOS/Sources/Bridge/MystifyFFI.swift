@@ -54,6 +54,12 @@ enum MystifyFFI {
         try decodeEnvelope(mystify_ios_version())
     }
 
+    static func setDeviceName(_ name: String) throws {
+        try name.withCString { n in
+            try expectOK(mystify_ios_set_device_name(n))
+        }
+    }
+
     static func initialize(
         dataDir: String,
         cacheDir: String,
@@ -70,6 +76,8 @@ enum MystifyFFI {
             }
         }
     }
+
+    /* Authentication */
 
     static func authStatus() throws -> AuthStatus {
         try decodeEnvelope(mystify_ios_auth_status())
@@ -88,6 +96,8 @@ enum MystifyFFI {
     static func logout() throws -> AuthStatus {
         try decodeEnvelope(mystify_ios_logout())
     }
+
+    /* Catalog & Discovery */
 
     static func loadHome(facet: String = "") throws -> HomeData {
         try facet.withCString { f in
@@ -133,6 +143,14 @@ enum MystifyFFI {
         }
     }
 
+    static func loadWhatsNew() throws -> [Card] {
+        try decodeEnvelope(mystify_ios_load_whats_new())
+    }
+
+    static func loadFriends() throws -> [FriendActivity] {
+        try decodeEnvelope(mystify_ios_load_friends())
+    }
+
     static func setTrackLiked(trackURI: String, liked: Bool) throws {
         try trackURI.withCString { u in
             try expectOK(mystify_ios_set_track_liked(u, liked))
@@ -148,6 +166,88 @@ enum MystifyFFI {
             try decodeEnvelope(mystify_ios_are_tracks_liked(ptr))
         }
     }
+
+    /* Spotify Connect */
+
+    static func connectState() throws -> ConnectSnapshot {
+        try decodeEnvelope(mystify_ios_connect_state())
+    }
+
+    static func connectRefresh() throws {
+        try expectOK(mystify_ios_connect_refresh())
+    }
+
+    static func connectTransfer(targetDeviceId: String, paused: Bool) throws {
+        try targetDeviceId.withCString { t in
+            try expectOK(mystify_ios_connect_transfer(t, paused))
+        }
+    }
+
+    static func connectRemoteCommand(action: String, argStr: String = "", argNum: Int64 = 0) throws {
+        try action.withCString { a in
+            try argStr.withCString { s in
+                try expectOK(mystify_ios_connect_remote_command(a, s, argNum))
+            }
+        }
+    }
+
+    static func connectRemotePlay(targetDeviceId: String = "", contextURI: String = "", trackURI: String) throws {
+        try targetDeviceId.withCString { t in
+            try contextURI.withCString { c in
+                try trackURI.withCString { u in
+                    try expectOK(mystify_ios_connect_remote_play(t, c, u))
+                }
+            }
+        }
+    }
+
+    /* Spotify Jam */
+
+    static func jamState() throws -> JamState {
+        try decodeEnvelope(mystify_ios_jam_state())
+    }
+
+    static func jamRefresh() throws -> JamState {
+        try decodeEnvelope(mystify_ios_jam_refresh())
+    }
+
+    static func jamStart() throws -> JamState {
+        try decodeEnvelope(mystify_ios_jam_start())
+    }
+
+    static func jamPreview(input: String) throws -> JamPreview {
+        try input.withCString { i in
+            try decodeEnvelope(mystify_ios_jam_preview(i))
+        }
+    }
+
+    static func jamJoin(token: String, mode: String) throws -> JamJoinResponse {
+        try token.withCString { t in
+            try mode.withCString { m in
+                try decodeEnvelope(mystify_ios_jam_join(t, m))
+            }
+        }
+    }
+
+    static func jamLeave() throws -> JamState {
+        try decodeEnvelope(mystify_ios_jam_leave())
+    }
+
+    static func jamEnd() throws -> JamState {
+        try decodeEnvelope(mystify_ios_jam_end())
+    }
+
+    static func jamKick(memberId: String) throws {
+        try memberId.withCString { m in
+            try expectOK(mystify_ios_jam_kick(m))
+        }
+    }
+
+    static func jamSetQueueOnly(_ queueOnly: Bool) throws {
+        try expectOK(mystify_ios_jam_set_queue_only(queueOnly))
+    }
+
+    /* Player, Audio DSP & Transitions */
 
     static func playerSnapshot() throws -> PlayerSnapshot {
         try decodeEnvelope(mystify_ios_player_snapshot())
@@ -201,6 +301,12 @@ enum MystifyFFI {
         try expectOK(mystify_ios_set_shuffle(enabled))
     }
 
+    static func setShuffleMode(_ mode: ShuffleModeOption) throws {
+        try mode.rawValue.withCString { m in
+            try expectOK(mystify_ios_set_shuffle_mode(m))
+        }
+    }
+
     static func cycleRepeat() throws {
         try expectOK(mystify_ios_cycle_repeat())
     }
@@ -249,7 +355,7 @@ enum MystifyFFI {
         return AudioQualityOption(rawValue: res.quality) ?? .auto
     }
 
-    static func setEqualizer(enabled: Bool, gains: [Float]) throws {
+    static func setEqualizerBasic(enabled: Bool, gains: [Float]) throws {
         let data = try JSONEncoder().encode(gains)
         guard let json = String(data: data, encoding: .utf8) else {
             throw MystifyFFIError.invalidJSON("failed to encode EQ gains")
@@ -259,11 +365,73 @@ enum MystifyFFI {
         }
     }
 
+    static func setEqConfig(_ config: EqConfigPayload) throws -> EqApplyResponse {
+        let data = try JSONEncoder().encode(config)
+        guard let json = String(data: data, encoding: .utf8) else {
+            throw MystifyFFIError.invalidJSON("failed to encode EqConfig")
+        }
+        return try json.withCString { c in
+            try decodeEnvelope(mystify_ios_set_eq_config(c))
+        }
+    }
+
+    static func setLoudness(enabled: Bool, targetLufs: Float) throws {
+        try expectOK(mystify_ios_set_loudness(enabled, targetLufs))
+    }
+
     static func setCrossfade(gapless: Bool, crossfadeMs: UInt64) throws {
         try expectOK(mystify_ios_set_crossfade(gapless, crossfadeMs))
     }
 
+    static func setPlaybackOptions(_ options: PlaybackOptionsPayload) throws {
+        let data = try JSONEncoder().encode(options)
+        guard let json = String(data: data, encoding: .utf8) else {
+            throw MystifyFFIError.invalidJSON("failed to encode playback options")
+        }
+        try json.withCString { o in
+            try expectOK(mystify_ios_set_playback_options(o))
+        }
+    }
+
+    static func setAbRepeat(action: String) throws {
+        try action.withCString { a in
+            try expectOK(mystify_ios_set_ab_repeat(a))
+        }
+    }
+
+    static func setSleepAtEnd(_ enabled: Bool) throws {
+        try expectOK(mystify_ios_set_sleep_at_end(enabled))
+    }
+
     static func stop() throws {
         try expectOK(mystify_ios_stop())
+    }
+
+    /* Storage & Proxy */
+
+    static func cacheStats() throws -> CacheStats {
+        try decodeEnvelope(mystify_ios_cache_stats())
+    }
+
+    static func clearCache() throws {
+        try expectOK(mystify_ios_clear_cache())
+    }
+
+    static func setCacheLimitMB(_ limitMB: UInt64) throws {
+        try expectOK(mystify_ios_set_cache_limit_mb(limitMB))
+    }
+
+    static func getProxy() throws -> ProxySettingsModel {
+        try decodeEnvelope(mystify_ios_get_proxy())
+    }
+
+    static func setProxy(_ settings: ProxySettingsModel) throws -> ProxySettingsModel {
+        let data = try JSONEncoder().encode(settings)
+        guard let json = String(data: data, encoding: .utf8) else {
+            throw MystifyFFIError.invalidJSON("failed to encode proxy")
+        }
+        return try json.withCString { p in
+            try decodeEnvelope(mystify_ios_set_proxy(p))
+        }
     }
 }

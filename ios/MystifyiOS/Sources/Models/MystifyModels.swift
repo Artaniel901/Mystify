@@ -9,8 +9,12 @@ struct FfiEnvelope<T: Decodable>: Decodable {
 
 struct VersionInfo: Decodable, Sendable {
     let version: String
+    let ios_build: String?
     let eq_bands: Int
+    let eq_basic_bands: Int?
     let eq_max_db: Double
+    let pitch_max_semitones: Double?
+    let effects: [String]?
 }
 
 struct AuthStatus: Decodable, Sendable {
@@ -99,7 +103,7 @@ struct Track: Codable, Hashable, Identifiable, Sendable {
     }
 
     var accentColor: Color {
-        MystifyFormat.color(from: color) ?? Color(red: 0.48, green: 0.36, blue: 0.96)
+        MystifyFormat.color(from: color) ?? Color(red: 0.29, green: 0.91, blue: 0.82)
     }
 }
 
@@ -324,6 +328,10 @@ struct PlayerSnapshot: Decodable, Sendable {
     let error_serial: UInt64
     let queued_count: Int
     let upcoming: [UpcomingItem]
+    let ab_repeat_mode: String
+    let ab_start_ms: UInt64
+    let ab_end_ms: UInt64
+    let ab_repeat_available: Bool
 
     enum CodingKeys: String, CodingKey {
         case now_playing, context_uri, context_label, context_len, context_index
@@ -332,6 +340,7 @@ struct PlayerSnapshot: Decodable, Sendable {
         case auto_advance, audio_loading, playing, paused
         case position_ms, duration_ms, playback_generation, volume
         case format_label, sample_rate, error, error_serial, queued_count, upcoming
+        case ab_repeat_mode, ab_start_ms, ab_end_ms, ab_repeat_available
     }
 
     var isActivelyPlaying: Bool {
@@ -359,8 +368,239 @@ struct PlayerSnapshot: Decodable, Sendable {
         error: nil,
         error_serial: 0,
         queued_count: 0,
-        upcoming: []
+        upcoming: [],
+        ab_repeat_mode: "off",
+        ab_start_ms: 0,
+        ab_end_ms: 0,
+        ab_repeat_available: false
     )
+}
+
+/* ==================== Connect & Jam Models ==================== */
+
+struct ConnectDevice: Decodable, Hashable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let kind: String
+    let volume: Float
+    let is_active: Bool
+    let is_self: Bool
+    let is_offline: Bool
+    let can_play: Bool
+    let can_be_controlled: Bool
+    let can_transfer: Bool
+    let disable_volume: Bool
+    let brand: String
+    let model: String
+
+    var systemImage: String {
+        switch kind {
+        case "computer", "chromebook": return "desktopcomputer"
+        case "tablet": return "ipad"
+        case "smartphone": return "iphone"
+        case "speaker", "audio_dongle": return "hifispeaker.fill"
+        case "tv": return "appletv.fill"
+        case "automobile": return "car.fill"
+        case "game_console": return "gamecontroller.fill"
+        case "smartwatch": return "applewatch"
+        default: return "hifispeaker"
+        }
+    }
+
+    var subtitle: String {
+        if is_self { return "This iPhone" }
+        if is_offline { return "Offline" }
+        let parts = [brand, model].map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && $0.lowercased() != "spotify" }
+        return parts.isEmpty ? kind.replacingOccurrences(of: "_", with: " ").capitalized : parts.joined(separator: " • ")
+    }
+}
+
+struct RemotePlayback: Decodable, Hashable, Sendable {
+    let active_device_id: String
+    let active_device_name: String
+    let context_uri: String
+    let track_uri: String
+    let title: String
+    let artist: String
+    let album: String
+    let image_url: String
+    let position_ms: UInt64
+    let duration_ms: UInt64
+    let is_playing: Bool
+    let is_paused: Bool
+    let shuffle: Bool
+    let repeatMode: String
+    let timestamp_ms: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case active_device_id, active_device_name, context_uri, track_uri
+        case title, artist, album, image_url, position_ms, duration_ms
+        case is_playing, is_paused, shuffle
+        case repeatMode = "repeat"
+        case timestamp_ms
+    }
+
+    var estimatedPositionMs: UInt64 {
+        guard is_playing && !is_paused && timestamp_ms > 0 else { return position_ms }
+        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000.0)
+        let delta = nowMs > timestamp_ms ? nowMs - timestamp_ms : 0
+        if delta < 300_000 {
+            return min(duration_ms, position_ms + delta)
+        }
+        return position_ms
+    }
+}
+
+struct ConnectSnapshot: Decodable, Sendable {
+    let local_id: String
+    let device_name: String
+    let connection_id: String
+    let connected: Bool
+    let status: String
+    let active_device_id: String
+    let active_is_remote: Bool
+    let devices: [ConnectDevice]
+    let remote_playback: RemotePlayback?
+    let revision: UInt64
+    let error: String?
+
+    static let empty = ConnectSnapshot(
+        local_id: "",
+        device_name: "iPhone",
+        connection_id: "",
+        connected: false,
+        status: "Connecting...",
+        active_device_id: "",
+        active_is_remote: false,
+        devices: [],
+        remote_playback: nil,
+        revision: 0,
+        error: nil
+    )
+}
+
+struct JamMember: Decodable, Hashable, Identifiable, Sendable {
+    let id: String
+    let username: String
+    let display_name: String?
+    let image_url: String?
+    let large_image_url: String?
+    let is_listening: Bool?
+    let is_controlling: Bool?
+
+    var effectiveName: String {
+        if let d = display_name, !d.isEmpty { return d }
+        if !username.isEmpty { return username }
+        return id
+    }
+}
+
+struct JamSession: Decodable, Sendable {
+    let session_id: String
+    let join_session_token: String?
+    let join_session_url: String?
+    let session_owner_id: String
+    let session_members: [JamMember]
+    let is_session_owner: Bool
+    let queue_only_mode: Bool
+    let is_listening: Bool
+    let is_controlling: Bool
+}
+
+struct JamState: Decodable, Sendable {
+    let active: Bool
+    let session: JamSession?
+    let invite_url: String?
+    let is_host: Bool
+    let member_count: Int
+    let last_reason: String?
+
+    static let empty = JamState(
+        active: false,
+        session: nil,
+        invite_url: nil,
+        is_host: false,
+        member_count: 0,
+        last_reason: nil
+    )
+}
+
+struct JamPreview: Decodable, Sendable {
+    let token: String
+    let session: JamSession
+}
+
+struct JamJoinResponse: Decodable, Sendable {
+    let state: JamState
+    let fell_back_to_control: Bool
+}
+
+/* ==================== Discovery, DSP, Cache & Proxy ==================== */
+
+struct FriendActivity: Decodable, Hashable, Identifiable, Sendable {
+    let user_name: String
+    let user_uri: String
+    let user_image: String
+    let track_name: String
+    let track_uri: String
+    let artist_name: String
+    let album_name: String
+    let album_image: String
+    let context_name: String
+    let context_uri: String
+    let timestamp_ms: UInt64
+    let playing: Bool
+    let age_label: String
+
+    var id: String { "\(user_uri):\(track_uri):\(timestamp_ms)" }
+}
+
+struct EqConfigPayload: Encodable, Sendable {
+    let enabled: Bool
+    let gains: [Float]
+    let auto_preamp: Bool
+    let preamp_db: Float
+    let effect_index: Int
+    let pitch_semitones: Float
+    let pitch_current_only: Bool
+}
+
+struct EqApplyResponse: Decodable, Sendable {
+    let enabled: Bool
+    let preamp_db: Float
+    let effect: String
+    let pitch_semitones: Float
+}
+
+struct PlaybackOptionsPayload: Encodable, Sendable {
+    let smart_crossfade: Bool?
+    let manual_crossfade: Bool?
+    let keep_queue: Bool?
+    let pause_on_disconnect: Bool?
+    let auto_advance: Bool?
+}
+
+struct CacheStats: Decodable, Sendable {
+    let audio_bytes: UInt64
+    let max_bytes: UInt64
+    let file_count: Int
+
+    static let empty = CacheStats(audio_bytes: 0, max_bytes: 512 * 1024 * 1024, file_count: 0)
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: Int64(audio_bytes), countStyle: .file)
+    }
+}
+
+struct ProxySettingsModel: Codable, Equatable, Sendable {
+    var mode: String
+    var host: String
+    var port: UInt16
+    var username: String
+    var password: String
+
+    static let `default` = ProxySettingsModel(mode: "auto", host: "", port: 8080, username: "", password: "")
 }
 
 struct LikedEntry: Decodable, Sendable {
@@ -390,6 +630,122 @@ enum AudioQualityOption: String, CaseIterable, Identifiable, Sendable {
         case .high: return "High (160 kbps)"
         case .normal: return "Normal (96 kbps)"
         case .low: return "Low (Data Saver)"
+        }
+    }
+}
+
+enum LoudnessOption: String, CaseIterable, Identifiable, Sendable {
+    case off = "off"
+    case quiet = "quiet"
+    case normal = "normal"
+    case loud = "loud"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off (Original Dynamics)"
+        case .quiet: return "Quiet (-18 LUFS)"
+        case .normal: return "Normal (-14 LUFS)"
+        case .loud: return "Loud (-11 LUFS)"
+        }
+    }
+
+    var lufsValue: Float? {
+        switch self {
+        case .off: return nil
+        case .quiet: return -18.0
+        case .normal: return -14.0
+        case .loud: return -11.0
+        }
+    }
+}
+
+enum ShuffleModeOption: String, CaseIterable, Identifiable, Sendable {
+    case random = "random"
+    case balanced = "balanced"
+    case fresh = "fresh"
+    case smart = "smart"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .random: return "Random"
+        case .balanced: return "Balanced (Spread Artists)"
+        case .fresh: return "Fresh (Less Recently Played)"
+        case .smart: return "Smart Shuffle"
+        }
+    }
+}
+
+enum EqSoundEffect: Int, CaseIterable, Identifiable, Sendable {
+    case none = 0
+    case underwater = 1
+    case underwaterWave = 2
+    case lofi = 3
+    case telephone = 4
+    case echo = 5
+    case chorus = 6
+    case reverb = 7
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: return "None"
+        case .underwater: return "Underwater"
+        case .underwaterWave: return "Underwater Wave"
+        case .lofi: return "Lo-Fi"
+        case .telephone: return "Telephone"
+        case .echo: return "Echo"
+        case .chorus: return "Chorus"
+        case .reverb: return "Reverb"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .none: return "waveform"
+        case .underwater: return "drop.fill"
+        case .underwaterWave: return "water.waves"
+        case .lofi: return "radio.fill"
+        case .telephone: return "phone.fill"
+        case .echo: return "dot.radiowaves.right"
+        case .chorus: return "sparkles"
+        case .reverb: return "building.columns.fill"
+        }
+    }
+}
+
+enum SleepTimerOption: String, CaseIterable, Identifiable, Sendable {
+    case off = "off"
+    case min5 = "5m"
+    case min15 = "15m"
+    case min30 = "30m"
+    case min60 = "60m"
+    case endOfTrack = "end"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .min5: return "5 Minutes"
+        case .min15: return "15 Minutes"
+        case .min30: return "30 Minutes"
+        case .min60: return "60 Minutes"
+        case .endOfTrack: return "End of Current Track"
+        }
+    }
+
+    var seconds: Int? {
+        switch self {
+        case .min5: return 5 * 60
+        case .min15: return 15 * 60
+        case .min30: return 30 * 60
+        case .min60: return 60 * 60
+        case .off, .endOfTrack: return nil
         }
     }
 }

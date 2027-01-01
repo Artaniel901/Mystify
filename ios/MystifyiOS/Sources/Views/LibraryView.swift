@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @EnvironmentObject private var store: MystifyStore
+    @EnvironmentObject private var theme: ThemeManager
     @State private var filterText = ""
 
     private var filteredItems: [LibraryItem] {
@@ -65,7 +66,7 @@ struct LibraryView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color.black.ignoresSafeArea())
+        .background(MystifyBackdrop(dynamicColor: store.snapshot.now_playing?.accentColor))
         .navigationTitle("Your Library")
         .searchable(text: $filterText, prompt: "Filter playlists, albums, artists")
         .refreshable {
@@ -87,7 +88,7 @@ struct LibraryView: View {
                     if item.pinned {
                         Image(systemName: "pin.fill")
                             .font(.caption2)
-                            .foregroundStyle(Color(red: 0.64, green: 0.50, blue: 1.0))
+                            .foregroundStyle(theme.activeAccent(for: store.snapshot.now_playing))
                     }
                     Text(item.name)
                         .font(.body.weight(.medium))

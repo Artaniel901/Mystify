@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CollectionDetailView: View {
     @EnvironmentObject private var store: MystifyStore
+    @EnvironmentObject private var theme: ThemeManager
     let target: CollectionTarget
 
     @State private var isLoading = true
@@ -91,7 +92,7 @@ struct CollectionDetailView: View {
                 Spacer(minLength: 96)
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(MystifyBackdrop(dynamicColor: store.snapshot.now_playing?.accentColor))
         .navigationTitle(navTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -135,7 +136,8 @@ struct CollectionDetailView: View {
                         .frame(height: 46)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(accent ?? Color(red: 0.56, green: 0.42, blue: 0.98))
+                .tint(accent ?? theme.preset.accent)
+                .foregroundStyle(.black)
                 .disabled(tracks.isEmpty)
 
                 Button {

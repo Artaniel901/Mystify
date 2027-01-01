@@ -2,14 +2,20 @@ import SwiftUI
 
 struct MainTabView: View {
     @EnvironmentObject private var store: MystifyStore
+    @EnvironmentObject private var theme: ThemeManager
     @State private var selectedTab = 0
     @State private var showNowPlaying = false
+    @State private var showConnectJam = false
+
+    private var activeTint: Color {
+        theme.activeAccent(for: store.snapshot.now_playing)
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
                 NavigationStack {
-                    HomeView()
+                    HomeView(onOpenConnect: { showConnectJam = true })
                         .navigationDestination(for: CollectionTarget.self) { target in
                             CollectionDetailView(target: target)
                         }
@@ -42,25 +48,37 @@ struct MainTabView: View {
                 .tag(2)
 
                 NavigationStack {
-                    SettingsView()
+                    SettingsView(onOpenConnect: { showConnectJam = true })
                 }
                 .tabItem {
                     Label("Settings", systemImage: "slider.horizontal.3")
                 }
                 .tag(3)
             }
-            .tint(Color(red: 0.68, green: 0.54, blue: 1.0))
+            .tint(activeTint)
 
-            if store.snapshot.now_playing != nil {
-                MiniPlayerBar {
-                    showNowPlaying = true
-                }
+            if store.snapshot.now_playing != nil || store.isControllingRemote {
+                MiniPlayerBar(
+                    onTapOpen: { showNowPlaying = true },
+                    onTapDevices: { showConnectJam = true }
+                )
                 .padding(.bottom, 54)
             }
         }
         .sheet(isPresented: $showNowPlaying) {
-            NowPlayingSheetView()
+            NowPlayingSheetView(onOpenConnect: {
+                showNowPlaying = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    showConnectJam = true
+                }
+            })
+            .environmentObject(store)
+            .environmentObject(theme)
+        }
+        .sheet(isPresented: $showConnectJam) {
+            ConnectJamSheetView()
                 .environmentObject(store)
+                .environmentObject(theme)
         }
     }
 }

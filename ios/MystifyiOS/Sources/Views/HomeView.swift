@@ -2,6 +2,12 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject private var store: MystifyStore
+    @EnvironmentObject private var theme: ThemeManager
+    let onOpenConnect: () -> Void
+
+    private var accent: Color {
+        theme.activeAccent(for: store.snapshot.now_playing)
+    }
 
     var body: some View {
         ScrollView {
@@ -25,7 +31,7 @@ struct HomeView: View {
                                 if !section.subtitle.isEmpty {
                                     Text(section.subtitle.uppercased())
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(.white.opacity(0.6))
                                 }
                                 Text(section.title)
                                     .font(.title3.bold())
@@ -45,6 +51,7 @@ struct HomeView: View {
                     }
                 } else if store.isLoadingHome {
                     ProgressView("Loading your feed...")
+                        .tint(accent)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 80)
                 } else {
@@ -55,17 +62,44 @@ struct HomeView: View {
                             Task { await store.loadHome(facet: store.selectedHomeFacet) }
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .foregroundStyle(.black)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 80)
                 }
 
-                Spacer(minLength: 90)
+                Spacer(minLength: 100)
             }
             .padding(.top, 8)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(MystifyBackdrop(dynamicColor: store.snapshot.now_playing?.accentColor))
         .navigationTitle(store.homeData?.greeting.isEmpty == false ? store.homeData!.greeting : "Home")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink {
+                    WhatsNewView()
+                } label: {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel("What's New")
+
+                NavigationLink {
+                    FriendActivityView()
+                } label: {
+                    Image(systemName: "person.2.fill")
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel("Friend Activity")
+
+                Button(action: onOpenConnect) {
+                    Image(systemName: store.jam.active ? "person.2.wave.2.fill" : "hifispeaker.2.fill")
+                        .foregroundStyle((store.connect.active_is_remote || store.jam.active) ? accent : .white)
+                }
+                .accessibilityLabel("Devices and Spotify Jam")
+            }
+        }
         .refreshable {
             await store.loadHome(facet: store.selectedHomeFacet)
         }
@@ -77,12 +111,12 @@ struct HomeView: View {
             Task { await store.loadHome(facet: id) }
         } label: {
             Text(label)
-                .font(.subheadline.weight(.medium))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(selected ? .black : .white)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .background(
-                    selected ? Color.white : Color.white.opacity(0.12),
+                    selected ? accent : Color.white.opacity(0.12),
                     in: Capsule()
                 )
         }
@@ -112,7 +146,7 @@ struct HomeView: View {
             ArtworkView(
                 imageSet: card.art,
                 size: 148,
-                cornerRadius: 12,
+                cornerRadius: 14,
                 isRound: card.round || card.kind == .artist,
                 targetWidth: 320
             )
@@ -123,7 +157,7 @@ struct HomeView: View {
             if !card.subtitle.isEmpty {
                 Text(card.subtitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.66))
                     .lineLimit(2)
             }
         }

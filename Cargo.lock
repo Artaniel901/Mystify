@@ -2097,14 +2097,22 @@ dependencies = [
 name = "mystify-ios"
 version = "0.10.0"
 dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
  "log",
  "mystify-audio",
  "mystify-core",
  "mystify-player",
+ "protobuf",
+ "protobuf-codegen",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
+ "uuid",
 ]
 
 [[package]]

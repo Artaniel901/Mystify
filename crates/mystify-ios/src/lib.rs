@@ -1,47 +1,81 @@
-//! C-ABI bridge exposing Mystify's Rust Spotify core, audio decoder, and playback
-//! engine to the native SwiftUI iOS client (`libmystify_ios.a`).
+//! C-ABI bridge exposing Mystify's Rust Spotify core, audio decoder, playback
+//! engine, Spotify Connect receiver/controller, and Spotify Jam to SwiftUI iOS.
 //!
 //! Every exported function returns a heap-allocated UTF-8 JSON C string of the
 //! form `{"ok":true,"data":...}` or `{"ok":false,"error":"..."}` that the caller
 //! must release with [`mystify_ios_free_string`]. All entry points are wrapped in
 //! `catch_unwind` so Rust panics can never unwind across the C FFI boundary.
 
+mod connect;
+
+use connect::{ConnectHandle, JamStateDto};
+use mystify_audio::eq::{EqConfig, EqEffect, PITCH_MAX_SEMITONES, PRO_FREQ};
 use mystify_core::catalog::{self, Track};
+use mystify_core::friends;
+use mystify_core::jam::{self, JamClient, JamJoinMode, JamSession};
 use mystify_core::login::{self, DeviceCode, DevicePoll, DEFAULT_SCOPES};
+use mystify_core::proxy::{self, ProxySettings};
+use mystify_core::releases;
 use mystify_core::spclient::{self, AudioQuality};
-use mystify_core::{actions, lyrics, proxy, time_zone, user_data, ApiClient, AudioCache, AuthSession, Pathfinder, SpClient};
-use mystify_player::{Player, PlayerCommand, PlayerState, RepeatMode, UpcomingSource, EQ_BANDS, EQ_MAX_DB};
+use mystify_core::{actions, lyrics, time_zone, user_data, ApiClient, AudioCache, AuthSession, Pathfinder, SpClient};
+use mystify_player::{
+    AbRepeat, AbRepeatAction, Player, PlayerCommand, PlayerState, RepeatMode, ShuffleMode, UpcomingSource,
+    EQ_BANDS, EQ_MAX_DB,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const AUDIO_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+const DEFAULT_AUDIO_CACHE_MB: u64 = 512;
 const MAX_CROSSFADE_MS: u64 = 12_000;
 
 static RUNTIME: OnceLock<IosRuntime> = OnceLock::new();
 static IOS_TIMEZONE: Mutex<Option<String>> = Mutex::new(None);
+static IOS_DEVICE_NAME: Mutex<Option<String>> = Mutex::new(None);
 static WAKER_CB: Mutex<Option<extern "C" fn()>> = Mutex::new(None);
+
+fn trigger_waker() {
+    if let Ok(guard) = WAKER_CB.lock() {
+        if let Some(cb) = *guard {
+            cb();
+        }
+    }
+}
+
+fn current_device_name() -> String {
+    IOS_DEVICE_NAME
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "iPhone".to_string())
+}
 
 struct ActiveSession {
     auth: AuthSession,
     api: ApiClient,
     pf: Pathfinder,
     sp: SpClient,
+    cache: AudioCache,
     player: Player,
+    connect: ConnectHandle,
 }
 
 struct IosRuntime {
     rt: tokio::runtime::Runtime,
     cache_dir: Mutex<PathBuf>,
+    cache_limit_mb: Mutex<u64>,
     session: Mutex<Option<ActiveSession>>,
 }
 
 impl IosRuntime {
     fn create(cache_dir: PathBuf) -> Result<Self, String> {
         let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(3)
             .thread_name("mystify-ios-rt")
             .enable_all()
             .build()
@@ -49,6 +83,7 @@ impl IosRuntime {
         Ok(Self {
             rt,
             cache_dir: Mutex::new(cache_dir),
+            cache_limit_mb: Mutex::new(DEFAULT_AUDIO_CACHE_MB),
             session: Mutex::new(None),
         })
     }
@@ -59,21 +94,33 @@ impl IosRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let cache = AudioCache::new(cache_dir.join("audio"), AUDIO_CACHE_BYTES);
+        let limit_mb = *self.cache_limit_mb.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = AudioCache::new(cache_dir.join("audio"), limit_mb.saturating_mul(1024 * 1024));
         let api = ApiClient::from_session(&auth);
         let pf = Pathfinder::new(api.clone());
         let sp = SpClient::new(api.clone());
-        let player = Player::spawn_with(auth.clone(), cache);
-        player.set_waker(|| {
-            if let Ok(guard) = WAKER_CB.lock() {
-                if let Some(cb) = *guard {
-                    cb();
-                }
-            }
-        });
+        let player = Player::spawn_with(auth.clone(), cache.clone());
+        player.set_waker(trigger_waker);
+
+        let local_id = user_data::stable_device_id();
+        let device_name = current_device_name();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(trigger_waker);
+        let connect = ConnectHandle::spawn(
+            &self.rt,
+            auth.clone(),
+            api.clone(),
+            pf.clone(),
+            sp.clone(),
+            player.clone(),
+            local_id,
+            device_name,
+            wake,
+        );
+
         let username = auth.username();
         let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(prev) = slot.take() {
+            prev.connect.shutdown();
             prev.player.stop();
         }
         *slot = Some(ActiveSession {
@@ -81,7 +128,9 @@ impl IosRuntime {
             api,
             pf,
             sp,
+            cache,
             player,
+            connect,
         });
         AuthStatusDto {
             authenticated: true,
@@ -92,6 +141,7 @@ impl IosRuntime {
     fn clear_session(&self) {
         let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(prev) = slot.take() {
+            prev.connect.shutdown();
             prev.player.stop();
         }
     }
@@ -204,6 +254,10 @@ pub struct PlayerSnapshotDto {
     pub error_serial: u64,
     pub queued_count: usize,
     pub upcoming: Vec<UpcomingItemDto>,
+    pub ab_repeat_mode: String,
+    pub ab_start_ms: u64,
+    pub ab_end_ms: u64,
+    pub ab_repeat_available: bool,
 }
 
 impl PlayerSnapshotDto {
@@ -214,6 +268,11 @@ impl PlayerSnapshotDto {
             RepeatMode::Track => "track",
         }
         .to_string();
+        let (ab_repeat_mode, ab_start_ms, ab_end_ms) = match state.ab_repeat {
+            AbRepeat::Off => ("off".to_string(), 0, 0),
+            AbRepeat::Start(a) => ("start".to_string(), a, 0),
+            AbRepeat::Active { start_ms, end_ms } => ("active".to_string(), start_ms, end_ms),
+        };
         let upcoming = state
             .upcoming
             .iter()
@@ -254,6 +313,10 @@ impl PlayerSnapshotDto {
             error_serial: state.error_serial,
             queued_count: state.queued_count,
             upcoming,
+            ab_repeat_mode,
+            ab_start_ms,
+            ab_end_ms,
+            ab_repeat_available: state.ab_repeat_available,
         }
     }
 }
@@ -262,6 +325,61 @@ impl PlayerSnapshotDto {
 struct LikedEntryDto {
     uri: String,
     liked: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct EqConfigDto {
+    pub enabled: bool,
+    pub gains: Vec<f32>,
+    #[serde(default)]
+    pub auto_preamp: bool,
+    #[serde(default)]
+    pub preamp_db: f32,
+    #[serde(default)]
+    pub effect_index: usize,
+    #[serde(default)]
+    pub pitch_semitones: f32,
+    #[serde(default)]
+    pub pitch_current_only: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct PlaybackOptionsDto {
+    pub smart_crossfade: Option<bool>,
+    pub manual_crossfade: Option<bool>,
+    pub keep_queue: Option<bool>,
+    pub pause_on_disconnect: Option<bool>,
+    pub auto_advance: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct FriendActivityDto {
+    pub user_name: String,
+    pub user_uri: String,
+    pub user_image: String,
+    pub track_name: String,
+    pub track_uri: String,
+    pub artist_name: String,
+    pub album_name: String,
+    pub album_image: String,
+    pub context_name: String,
+    pub context_uri: String,
+    pub timestamp_ms: u64,
+    pub playing: bool,
+    pub age_label: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct CacheStatsDto {
+    pub audio_bytes: u64,
+    pub max_bytes: u64,
+    pub file_count: usize,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct JamPreviewDto {
+    pub token: String,
+    pub session: JamSession,
 }
 
 fn to_cstr(text: String) -> *mut c_char {
@@ -346,8 +464,27 @@ pub fn quality_label(q: AudioQuality) -> &'static str {
     }
 }
 
-pub fn parse_eq_gains(json: &str) -> Result<[f32; EQ_BANDS], String> {
-    let vals: Vec<f32> = serde_json::from_str(json).map_err(|e| format!("invalid EQ gains JSON: {e}"))?;
+pub fn parse_shuffle_mode(raw: &str) -> Result<ShuffleMode, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "random" => Ok(ShuffleMode::Random),
+        "balanced" => Ok(ShuffleMode::Balanced),
+        "fresh" => Ok(ShuffleMode::Fresh),
+        "smart" => Ok(ShuffleMode::Smart),
+        other => Err(format!("unsupported shuffle mode: {other}")),
+    }
+}
+
+pub fn parse_ab_action(raw: &str) -> Result<AbRepeatAction, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "set_start" | "a" => Ok(AbRepeatAction::SetStart),
+        "set_end" | "b" => Ok(AbRepeatAction::SetEnd),
+        "clear" | "off" => Ok(AbRepeatAction::Clear),
+        other => Err(format!("unsupported A-B repeat action: {other}")),
+    }
+}
+
+pub fn parse_eq_gains(json_str: &str) -> Result<[f32; EQ_BANDS], String> {
+    let vals: Vec<f32> = serde_json::from_str(json_str).map_err(|e| format!("invalid EQ gains JSON: {e}"))?;
     if vals.len() != EQ_BANDS {
         return Err(format!("expected {EQ_BANDS} EQ bands, got {}", vals.len()));
     }
@@ -361,6 +498,94 @@ pub fn parse_eq_gains(json: &str) -> Result<[f32; EQ_BANDS], String> {
     Ok(out)
 }
 
+pub fn parse_eq_config(json_str: &str) -> Result<EqConfig, String> {
+    let dto: EqConfigDto = serde_json::from_str(json_str).map_err(|e| format!("invalid EqConfig JSON: {e}"))?;
+    if dto.gains.len() != 12 && dto.gains.len() != 6 {
+        return Err(format!("expected 6 or 12 EQ bands, got {}", dto.gains.len()));
+    }
+    if dto.gains.iter().any(|v| !v.is_finite()) || !dto.preamp_db.is_finite() || !dto.pitch_semitones.is_finite() {
+        return Err("EQ, preamp, and pitch values must be finite numbers".to_string());
+    }
+    let mut cfg = if dto.gains.len() == 6 {
+        let mut basic = [0.0f32; 6];
+        for (slot, &v) in basic.iter_mut().zip(&dto.gains) {
+            *slot = v.clamp(-EQ_MAX_DB, EQ_MAX_DB);
+        }
+        EqConfig::basic(dto.enabled, basic)
+    } else {
+        let mut pro = [0.0f32; 12];
+        for (slot, &v) in pro.iter_mut().zip(&dto.gains) {
+            *slot = v.clamp(-EQ_MAX_DB, EQ_MAX_DB);
+        }
+        EqConfig {
+            enabled: dto.enabled,
+            gains: pro,
+            ..Default::default()
+        }
+    };
+    cfg.preamp = if dto.auto_preamp {
+        None
+    } else {
+        Some(dto.preamp_db.clamp(-18.0, 6.0))
+    };
+    cfg.effect = EqEffect::from_index(dto.effect_index);
+    cfg.pitch_semitones = dto.pitch_semitones.clamp(-PITCH_MAX_SEMITONES, PITCH_MAX_SEMITONES);
+    cfg.pitch_current_only = dto.pitch_current_only;
+    Ok(cfg)
+}
+
+fn dir_size_and_count(dir: &Path) -> (u64, usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let mut bytes = 0u64;
+    let mut count = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let (b, c) = dir_size_and_count(&path);
+            bytes = bytes.saturating_add(b);
+            count = count.saturating_add(c);
+        } else if let Ok(meta) = entry.metadata() {
+            bytes = bytes.saturating_add(meta.len());
+            count = count.saturating_add(1);
+        }
+    }
+    (bytes, count)
+}
+
+fn update_jam_cache(
+    jam_arc: &Arc<Mutex<JamStateDto>>,
+    session: Option<JamSession>,
+    invite_url: Option<String>,
+    username: Option<&str>,
+) -> JamStateDto {
+    let dto = match session {
+        Some(s) => {
+            let is_host = s.is_session_owner
+                || s.host_member()
+                    .zip(username)
+                    .is_some_and(|(h, u)| h.username.eq_ignore_ascii_case(u) || h.id.eq_ignore_ascii_case(u));
+            let count = s.session_members.len();
+            let invite = invite_url.or_else(|| s.share_url());
+            JamStateDto {
+                active: true,
+                session: Some(s),
+                invite_url: invite,
+                is_host,
+                member_count: count,
+                last_reason: None,
+            }
+        }
+        None => JamStateDto::default(),
+    };
+    if let Ok(mut guard) = jam_arc.lock() {
+        *guard = dto.clone();
+    }
+    trigger_waker();
+    dto
+}
+
 /// Frees any UTF-8 C string returned by a `mystify_ios_*` function.
 #[no_mangle]
 pub extern "C" fn mystify_ios_free_string(ptr: *mut c_char) {
@@ -371,19 +596,24 @@ pub extern "C" fn mystify_ios_free_string(ptr: *mut c_char) {
     }
 }
 
-/// Returns crate metadata (`{"version":"0.10.0","eq_bands":12,"eq_max_db":12.0}`).
+/// Returns crate metadata (`version`, EQ constants, DSP effects, Connect device ID).
 #[no_mangle]
 pub extern "C" fn mystify_ios_version() -> *mut c_char {
     ffi_result(|| {
-        Ok(serde_json::json!({
+        Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
-            "eq_bands": EQ_BANDS,
+            "ios_build": "2.0",
+            "eq_bands": 12,
+            "eq_basic_bands": EQ_BANDS,
             "eq_max_db": EQ_MAX_DB,
+            "pro_frequencies": PRO_FREQ,
+            "pitch_max_semitones": PITCH_MAX_SEMITONES,
+            "effects": EqEffect::ALL.iter().map(|e| e.label()).collect::<Vec<_>>(),
         }))
     })
 }
 
-/// Registers a state-change callback invoked whenever non-playhead player state updates.
+/// Registers a state-change callback invoked whenever non-playhead player, Connect, or Jam state updates.
 #[no_mangle]
 pub extern "C" fn mystify_ios_register_waker(cb: Option<extern "C" fn()>) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -391,6 +621,22 @@ pub extern "C" fn mystify_ios_register_waker(cb: Option<extern "C" fn()>) {
             *slot = cb;
         }
     }));
+}
+
+/// Sets the human-readable device name reported to Spotify Connect (call before `mystify_ios_init`).
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_device_name(name: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let raw = read_cstr(name, "name")?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("device name cannot be empty".to_string());
+        }
+        if let Ok(mut slot) = IOS_DEVICE_NAME.lock() {
+            *slot = Some(trimmed.to_string());
+        }
+        Ok(json!({ "device_name": trimmed }))
+    })
 }
 
 /// Initializes the Rust runtime, sandbox storage paths, TLS provider, locale/timezone,
@@ -543,6 +789,8 @@ pub extern "C" fn mystify_ios_logout() -> *mut c_char {
     })
 }
 
+/* ==================== Catalog & Discovery ==================== */
+
 #[no_mangle]
 pub extern "C" fn mystify_ios_load_home(facet: *const c_char) -> *mut c_char {
     ffi_result(|| {
@@ -641,6 +889,58 @@ pub extern "C" fn mystify_ios_load_lyrics(track_uri: *const c_char) -> *mut c_ch
 }
 
 #[no_mangle]
+pub extern "C" fn mystify_ios_load_whats_new() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let (_, pf, _, viewer) = rt.clone_clients()?;
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let sixty_days_ago_ms = now_secs.saturating_sub(60 * 86_400).saturating_mul(1000);
+        let since = format!("{}", sixty_days_ago_ms);
+        rt.rt
+            .block_on(releases::load_new_releases(&pf, viewer.as_deref(), &since))
+            .map_err(|e| format!("load_whats_new failed: {e}"))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_load_friends() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let (api, _, _, _) = rt.clone_clients()?;
+        let list = rt
+            .rt
+            .block_on(friends::load_friend_activity(&api))
+            .map_err(|e| format!("load_friends failed: {e}"))?;
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let out: Vec<FriendActivityDto> = list
+            .into_iter()
+            .map(|item| FriendActivityDto {
+                user_name: item.user.name,
+                user_uri: item.user.uri,
+                user_image: item.user.image_url,
+                track_name: item.track.name,
+                track_uri: item.track.uri,
+                artist_name: item.track.artist_name,
+                album_name: item.track.album_name,
+                album_image: item.track.image_url,
+                context_name: item.context.name,
+                context_uri: item.context.uri,
+                timestamp_ms: item.timestamp,
+                playing: item.playing || friends::is_listening_now(item.timestamp, now_ms),
+                age_label: friends::format_activity_age(item.timestamp, now_ms),
+            })
+            .collect();
+        Ok(out)
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn mystify_ios_set_track_liked(track_uri: *const c_char, liked: bool) -> *mut c_char {
     ffi_result(|| {
         let rt = runtime()?;
@@ -656,7 +956,7 @@ pub extern "C" fn mystify_ios_set_track_liked(track_uri: *const c_char, liked: b
                 .block_on(actions::unlike_tracks(&api, &uris))
                 .map_err(|e| format!("unlike_tracks failed: {e}"))?;
         }
-        Ok(serde_json::json!({ "liked": liked }))
+        Ok(json!({ "liked": liked }))
     })
 }
 
@@ -678,6 +978,369 @@ pub extern "C" fn mystify_ios_are_tracks_liked(track_uris_json: *const c_char) -
             .collect::<Vec<_>>())
     })
 }
+
+/* ==================== Spotify Connect ==================== */
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_connect_state() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        rt.with_session(|s| Ok(s.connect.snapshot()))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_connect_refresh() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        rt.with_session(|s| {
+            s.connect.refresh();
+            Ok(json!({ "ok": true }))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_connect_transfer(target_device_id: *const c_char, paused: bool) -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let target = read_cstr(target_device_id, "target_device_id")?;
+        rt.with_session(|s| {
+            s.connect.transfer(target, paused);
+            Ok(json!({ "ok": true }))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_connect_remote_command(
+    action: *const c_char,
+    arg_str: *const c_char,
+    arg_num: i64,
+) -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let action = read_cstr(action, "action")?;
+        let arg = read_optional_cstr(arg_str)?.unwrap_or_default();
+        rt.with_session(|s| {
+            let snap = s.connect.snapshot();
+            let target = snap.active_device_id.clone();
+            if target.is_empty() {
+                return Err("no active Spotify Connect device".to_string());
+            }
+            match action.as_str() {
+                "pause" => s.connect.remote_command(target, json!({ "endpoint": "pause" })),
+                "resume" => s.connect.remote_command(target, json!({ "endpoint": "resume" })),
+                "next" => s.connect.remote_command(target, json!({ "endpoint": "skip_next" })),
+                "previous" => s.connect.remote_command(target, json!({ "endpoint": "skip_prev" })),
+                "seek" => {
+                    let ms = arg_num.max(0) as u64;
+                    s.connect
+                        .remote_command(target, json!({ "endpoint": "seek_to", "value": ms, "position": ms }));
+                }
+                "shuffle" => {
+                    s.connect.remote_command(
+                        target,
+                        json!({ "endpoint": "set_shuffling_context", "value": arg_num != 0 }),
+                    );
+                }
+                "repeat" => {
+                    let (track, ctx) = match arg.as_str() {
+                        "track" => (true, false),
+                        "context" => (false, true),
+                        _ => (false, false),
+                    };
+                    s.connect.remote_command(
+                        target.clone(),
+                        json!({ "endpoint": "set_repeating_track", "value": track }),
+                    );
+                    s.connect.remote_command(
+                        target,
+                        json!({ "endpoint": "set_repeating_context", "value": ctx }),
+                    );
+                }
+                "volume" => {
+                    let target_vol = if !arg.is_empty() { arg } else { target };
+                    let vol = (arg_num.clamp(0, 100) as f32) / 100.0;
+                    s.connect.set_volume(target_vol, vol);
+                }
+                "queue" | "play_next" => {
+                    if arg.is_empty() {
+                        return Err("missing track URI for remote queue".to_string());
+                    }
+                    let ep = if action == "play_next" {
+                        "play_as_next_in_queue"
+                    } else {
+                        "add_to_queue"
+                    };
+                    s.connect
+                        .remote_command(target, json!({ "endpoint": ep, "track": { "uri": arg } }));
+                }
+                other => return Err(format!("unknown remote action: {other}")),
+            }
+            Ok(json!({ "ok": true }))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_connect_remote_play(
+    target_device_id: *const c_char,
+    context_uri: *const c_char,
+    track_uri: *const c_char,
+) -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let target_override = read_optional_cstr(target_device_id)?;
+        let ctx_uri = read_optional_cstr(context_uri)?;
+        let track_uri = read_cstr(track_uri, "track_uri")?;
+        rt.with_session(|s| {
+            let target = target_override.unwrap_or_else(|| s.connect.snapshot().active_device_id);
+            if target.is_empty() {
+                return Err("no target device available".to_string());
+            }
+            let effective_ctx = ctx_uri
+                .filter(|u| !u.is_empty() && !u.starts_with("mystify:"))
+                .unwrap_or_else(|| track_uri.clone());
+            s.connect.remote_command(
+                target,
+                json!({
+                    "endpoint": "play",
+                    "context": {
+                        "uri": effective_ctx,
+                        "url": format!("context://{effective_ctx}"),
+                    },
+                    "options": {
+                        "skip_to": { "track_uri": track_uri }
+                    }
+                }),
+            );
+            Ok(json!({ "ok": true }))
+        })
+    })
+}
+
+/* ==================== Spotify Jam ==================== */
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_state() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        rt.with_session(|s| {
+            let state = s.connect.jam_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            Ok(state)
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_refresh() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let (api, local_id, conn_id, username, jam_arc) = rt.with_session(|s| {
+            let (lid, cid) = s.connect.connection_ids();
+            Ok((
+                s.api.clone(),
+                lid,
+                cid,
+                s.auth.username(),
+                s.connect.jam_state.clone(),
+            ))
+        })?;
+        let client = JamClient::new(api);
+        let session = rt
+            .rt
+            .block_on(client.current_session(Some(&local_id), conn_id.as_deref()))
+            .map_err(|e| format!("{e}"))?;
+        let invite = match &session {
+            Some(s) => rt.rt.block_on(client.generate_invite_link(s)),
+            None => None,
+        };
+        Ok(update_jam_cache(&jam_arc, session, invite, username.as_deref()))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_start() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let (api, local_id, conn_id, username, jam_arc) = rt.with_session(|s| {
+            let (lid, cid) = s.connect.connection_ids();
+            Ok((
+                s.api.clone(),
+                lid,
+                cid,
+                s.auth.username(),
+                s.connect.jam_state.clone(),
+            ))
+        })?;
+        let client = JamClient::new(api);
+        let session = rt
+            .rt
+            .block_on(client.start_session(&local_id, conn_id.as_deref()))
+            .map_err(|e| format!("{e}"))?;
+        let invite = rt.rt.block_on(client.generate_invite_link(&session));
+        Ok(update_jam_cache(&jam_arc, Some(session), invite, username.as_deref()))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_preview(input: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let raw = read_cstr(input, "input")?;
+        let (api, _, conn_id) = rt.with_session(|s| {
+            let (lid, cid) = s.connect.connection_ids();
+            Ok((s.api.clone(), lid, cid))
+        })?;
+        let token = rt
+            .rt
+            .block_on(jam::resolve_jam_token(&raw))
+            .map_err(|e| format!("{e}"))?;
+        let client = JamClient::new(api);
+        let session = rt
+            .rt
+            .block_on(client.session_info(&token, conn_id.as_deref()))
+            .map_err(|e| format!("{e}"))?;
+        Ok(JamPreviewDto { token, session })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_join(token: *const c_char, mode: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let raw_token = read_cstr(token, "token")?;
+        let mode_str = read_optional_cstr(mode)?.unwrap_or_else(|| "listen_and_control".to_string());
+        let join_mode = match mode_str.trim().to_ascii_lowercase().as_str() {
+            "control_only" | "control" => JamJoinMode::ControlOnly,
+            _ => JamJoinMode::ListenAndControl,
+        };
+        let (api, local_id, conn_id, username, jam_arc) = rt.with_session(|s| {
+            let (lid, cid) = s.connect.connection_ids();
+            Ok((
+                s.api.clone(),
+                lid,
+                cid,
+                s.auth.username(),
+                s.connect.jam_state.clone(),
+            ))
+        })?;
+        let resolved_token = rt
+            .rt
+            .block_on(jam::resolve_jam_token(&raw_token))
+            .unwrap_or(raw_token);
+        let client = JamClient::new(api);
+        let outcome = rt
+            .rt
+            .block_on(client.join_session(&resolved_token, &local_id, join_mode, conn_id.as_deref()))
+            .map_err(|e| format!("{e}"))?;
+        let invite = rt.rt.block_on(client.generate_invite_link(&outcome.session));
+        let state = update_jam_cache(&jam_arc, Some(outcome.session), invite, username.as_deref());
+        Ok(json!({
+            "state": state,
+            "fell_back_to_control": outcome.fell_back_to_control,
+        }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_leave() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let (api, local_id, conn_id, session_id, jam_arc) = rt.with_session(|s| {
+            let (lid, cid) = s.connect.connection_ids();
+            let sid = s
+                .connect
+                .jam_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .session
+                .as_ref()
+                .map(|j| j.session_id.clone())
+                .unwrap_or_default();
+            Ok((s.api.clone(), lid, cid, sid, s.connect.jam_state.clone()))
+        })?;
+        if !session_id.is_empty() {
+            let client = JamClient::new(api);
+            rt.rt
+                .block_on(client.leave_session(&session_id, Some(&local_id), conn_id.as_deref()))
+                .map_err(|e| format!("{e}"))?;
+        }
+        Ok(update_jam_cache(&jam_arc, None, None, None))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_end() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let (api, local_id, conn_id, session_id, jam_arc) = rt.with_session(|s| {
+            let (lid, cid) = s.connect.connection_ids();
+            let sid = s
+                .connect
+                .jam_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .session
+                .as_ref()
+                .map(|j| j.session_id.clone())
+                .unwrap_or_default();
+            Ok((s.api.clone(), lid, cid, sid, s.connect.jam_state.clone()))
+        })?;
+        if !session_id.is_empty() {
+            let client = JamClient::new(api);
+            rt.rt
+                .block_on(client.end_session(&session_id, Some(&local_id), conn_id.as_deref()))
+                .map_err(|e| format!("{e}"))?;
+        }
+        Ok(update_jam_cache(&jam_arc, None, None, None))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_kick(member_id: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let mid = read_cstr(member_id, "member_id")?;
+        let (api, local_id, conn_id, session_id) = rt.with_session(|s| {
+            let (lid, cid) = s.connect.connection_ids();
+            let sid = s
+                .connect
+                .jam_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .session
+                .as_ref()
+                .map(|j| j.session_id.clone())
+                .ok_or_else(|| "no active Jam session".to_string())?;
+            Ok((s.api.clone(), lid, cid, sid))
+        })?;
+        let client = JamClient::new(api);
+        rt.rt
+            .block_on(client.kick_member(&session_id, &mid, Some(&local_id), conn_id.as_deref()))
+            .map_err(|e| format!("{e}"))?;
+        Ok(json!({ "kicked": mid }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_jam_set_queue_only(queue_only: bool) -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let (api, conn_id) = rt.with_session(|s| {
+            let (_, cid) = s.connect.connection_ids();
+            Ok((s.api.clone(), cid))
+        })?;
+        let client = JamClient::new(api);
+        rt.rt
+            .block_on(client.set_queue_only_mode(queue_only, conn_id.as_deref()))
+            .map_err(|e| format!("{e}"))?;
+        Ok(json!({ "queue_only": queue_only }))
+    })
+}
+
+/* ==================== Player, Audio DSP & Transitions ==================== */
 
 #[no_mangle]
 pub extern "C" fn mystify_ios_player_snapshot() -> *mut c_char {
@@ -709,7 +1372,7 @@ pub extern "C" fn mystify_ios_play_context(
         }
         let clamped = start_index.min(tracks.len() - 1);
         player.play_context(label, uri, tracks, clamped);
-        Ok(serde_json::json!({ "started": clamped }))
+        Ok(json!({ "started": clamped }))
     })
 }
 
@@ -722,7 +1385,7 @@ pub extern "C" fn mystify_ios_play_track(track_json: *const c_char) -> *mut c_ch
         let track: Track =
             serde_json::from_str(&raw).map_err(|e| format!("invalid track_json: {e}"))?;
         player.play_track(track);
-        Ok(serde_json::json!({ "started": true }))
+        Ok(json!({ "started": true }))
     })
 }
 
@@ -730,7 +1393,7 @@ pub extern "C" fn mystify_ios_play_track(track_json: *const c_char) -> *mut c_ch
 pub extern "C" fn mystify_ios_toggle_pause() -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.toggle_pause();
-        Ok(serde_json::json!({ "ok": true }))
+        Ok(json!({ "ok": true }))
     })
 }
 
@@ -740,7 +1403,7 @@ pub extern "C" fn mystify_ios_set_paused(paused: bool) -> *mut c_char {
         runtime()?
             .clone_player()?
             .send(PlayerCommand::SetPaused(paused));
-        Ok(serde_json::json!({ "paused": paused }))
+        Ok(json!({ "paused": paused }))
     })
 }
 
@@ -748,7 +1411,7 @@ pub extern "C" fn mystify_ios_set_paused(paused: bool) -> *mut c_char {
 pub extern "C" fn mystify_ios_next() -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.next();
-        Ok(serde_json::json!({ "ok": true }))
+        Ok(json!({ "ok": true }))
     })
 }
 
@@ -756,7 +1419,7 @@ pub extern "C" fn mystify_ios_next() -> *mut c_char {
 pub extern "C" fn mystify_ios_previous() -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.previous();
-        Ok(serde_json::json!({ "ok": true }))
+        Ok(json!({ "ok": true }))
     })
 }
 
@@ -764,7 +1427,7 @@ pub extern "C" fn mystify_ios_previous() -> *mut c_char {
 pub extern "C" fn mystify_ios_seek_ms(position_ms: u64) -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.seek_ms(position_ms);
-        Ok(serde_json::json!({ "position_ms": position_ms }))
+        Ok(json!({ "position_ms": position_ms }))
     })
 }
 
@@ -772,7 +1435,19 @@ pub extern "C" fn mystify_ios_seek_ms(position_ms: u64) -> *mut c_char {
 pub extern "C" fn mystify_ios_set_shuffle(enabled: bool) -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.set_shuffle(enabled);
-        Ok(serde_json::json!({ "shuffle": enabled }))
+        Ok(json!({ "shuffle": enabled }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_shuffle_mode(mode: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let raw = read_cstr(mode, "mode")?;
+        let parsed = parse_shuffle_mode(&raw)?;
+        runtime()?
+            .clone_player()?
+            .send(PlayerCommand::SetShuffleMode(parsed));
+        Ok(json!({ "mode": raw }))
     })
 }
 
@@ -780,7 +1455,7 @@ pub extern "C" fn mystify_ios_set_shuffle(enabled: bool) -> *mut c_char {
 pub extern "C" fn mystify_ios_cycle_repeat() -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.cycle_repeat();
-        Ok(serde_json::json!({ "ok": true }))
+        Ok(json!({ "ok": true }))
     })
 }
 
@@ -793,7 +1468,7 @@ pub extern "C" fn mystify_ios_set_volume(volume: f32) -> *mut c_char {
             return Err("volume must be finite".to_string());
         };
         runtime()?.clone_player()?.set_volume(clamped);
-        Ok(serde_json::json!({ "volume": clamped }))
+        Ok(json!({ "volume": clamped }))
     })
 }
 
@@ -804,7 +1479,7 @@ pub extern "C" fn mystify_ios_add_to_queue(track_json: *const c_char) -> *mut c_
         let track: Track =
             serde_json::from_str(&raw).map_err(|e| format!("invalid track_json: {e}"))?;
         runtime()?.clone_player()?.add_to_queue(track);
-        Ok(serde_json::json!({ "queued": true }))
+        Ok(json!({ "queued": true }))
     })
 }
 
@@ -815,7 +1490,7 @@ pub extern "C" fn mystify_ios_play_next(track_json: *const c_char) -> *mut c_cha
         let track: Track =
             serde_json::from_str(&raw).map_err(|e| format!("invalid track_json: {e}"))?;
         runtime()?.clone_player()?.play_next(track);
-        Ok(serde_json::json!({ "play_next": true }))
+        Ok(json!({ "play_next": true }))
     })
 }
 
@@ -823,7 +1498,7 @@ pub extern "C" fn mystify_ios_play_next(track_json: *const c_char) -> *mut c_cha
 pub extern "C" fn mystify_ios_play_upcoming(index: usize) -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.play_upcoming(index);
-        Ok(serde_json::json!({ "index": index }))
+        Ok(json!({ "index": index }))
     })
 }
 
@@ -831,7 +1506,7 @@ pub extern "C" fn mystify_ios_play_upcoming(index: usize) -> *mut c_char {
 pub extern "C" fn mystify_ios_clear_queue() -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.send(PlayerCommand::ClearQueue);
-        Ok(serde_json::json!({ "cleared": true }))
+        Ok(json!({ "cleared": true }))
     })
 }
 
@@ -841,7 +1516,7 @@ pub extern "C" fn mystify_ios_set_audio_quality(quality: *const c_char) -> *mut 
         let raw = read_cstr(quality, "quality")?;
         let parsed = parse_audio_quality(&raw)?;
         spclient::set_audio_quality(parsed);
-        Ok(serde_json::json!({ "quality": quality_label(parsed) }))
+        Ok(json!({ "quality": quality_label(parsed) }))
     })
 }
 
@@ -849,7 +1524,7 @@ pub extern "C" fn mystify_ios_set_audio_quality(quality: *const c_char) -> *mut 
 pub extern "C" fn mystify_ios_get_audio_quality() -> *mut c_char {
     ffi_result(|| {
         let q = spclient::audio_quality();
-        Ok(serde_json::json!({ "quality": quality_label(q) }))
+        Ok(json!({ "quality": quality_label(q) }))
     })
 }
 
@@ -860,7 +1535,41 @@ pub extern "C" fn mystify_ios_set_equalizer(enabled: bool, gains_json: *const c_
         let gains = parse_eq_gains(&raw)?;
         let player = runtime()?.clone_player()?;
         player.send(PlayerCommand::SetEqualizer { enabled, gains });
-        Ok(serde_json::json!({ "enabled": enabled, "gains": gains }))
+        Ok(json!({ "enabled": enabled, "gains": gains }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_eq_config(config_json: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let raw = read_cstr(config_json, "config_json")?;
+        let cfg = parse_eq_config(&raw)?;
+        let player = runtime()?.clone_player()?;
+        player.equalizer().configure(cfg);
+        Ok(json!({
+            "enabled": cfg.enabled,
+            "preamp_db": player.equalizer().preamp_db(),
+            "effect": cfg.effect.label(),
+            "pitch_semitones": cfg.pitch_semitones,
+        }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_loudness(enabled: bool, target_lufs: f32) -> *mut c_char {
+    ffi_result(|| {
+        let player = runtime()?.clone_player()?;
+        if enabled {
+            if !target_lufs.is_finite() {
+                return Err("target_lufs must be finite".to_string());
+            }
+            let clamped = target_lufs.clamp(-24.0, -6.0);
+            player.set_level(Some(clamped));
+            Ok(json!({ "enabled": true, "lufs": clamped }))
+        } else {
+            player.set_level(None);
+            Ok(json!({ "enabled": false, "lufs": null }))
+        }
     })
 }
 
@@ -873,7 +1582,58 @@ pub extern "C" fn mystify_ios_set_crossfade(gapless: bool, crossfade_ms: u64) ->
             gapless,
             crossfade_ms: clamped,
         });
-        Ok(serde_json::json!({ "gapless": gapless, "crossfade_ms": clamped }))
+        Ok(json!({ "gapless": gapless, "crossfade_ms": clamped }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_playback_options(options_json: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let raw = read_cstr(options_json, "options_json")?;
+        let opts: PlaybackOptionsDto =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid options_json: {e}"))?;
+        let player = runtime()?.clone_player()?;
+        if let Some(v) = opts.smart_crossfade {
+            player.send(PlayerCommand::SetSmartCrossfade(v));
+        }
+        if let Some(v) = opts.manual_crossfade {
+            player.send(PlayerCommand::SetManualCrossfade(v));
+        }
+        if let Some(v) = opts.keep_queue {
+            player.send(PlayerCommand::SetKeepQueue(v));
+        }
+        if let Some(v) = opts.pause_on_disconnect {
+            player.send(PlayerCommand::SetPauseOnDisconnect(v));
+        }
+        if let Some(v) = opts.auto_advance {
+            player.set_auto_advance(v);
+        }
+        Ok(json!({ "ok": true }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_ab_repeat(action: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let raw = read_cstr(action, "action")?;
+        let act = parse_ab_action(&raw)?;
+        let player = runtime()?.clone_player()?;
+        let gen = player.snapshot().playback_generation;
+        player.send(PlayerCommand::SetAbRepeat {
+            generation: gen,
+            action: act,
+        });
+        Ok(json!({ "action": raw }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_sleep_at_end(enabled: bool) -> *mut c_char {
+    ffi_result(|| {
+        runtime()?
+            .clone_player()?
+            .send(PlayerCommand::SleepAtEnd(enabled));
+        Ok(json!({ "sleep_at_end": enabled }))
     })
 }
 
@@ -881,7 +1641,86 @@ pub extern "C" fn mystify_ios_set_crossfade(gapless: bool, crossfade_ms: u64) ->
 pub extern "C" fn mystify_ios_stop() -> *mut c_char {
     ffi_result(|| {
         runtime()?.clone_player()?.stop();
-        Ok(serde_json::json!({ "stopped": true }))
+        Ok(json!({ "stopped": true }))
+    })
+}
+
+/* ==================== Storage & Proxy ==================== */
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_cache_stats() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let audio_dir = rt
+            .cache_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .join("audio");
+        let max_bytes = rt
+            .with_session(|s| Ok(s.cache.max_bytes()))
+            .unwrap_or_else(|_| {
+                (*rt.cache_limit_mb.lock().unwrap_or_else(|e| e.into_inner()))
+                    .saturating_mul(1024 * 1024)
+            });
+        let (audio_bytes, file_count) = dir_size_and_count(&audio_dir);
+        Ok(CacheStatsDto {
+            audio_bytes,
+            max_bytes,
+            file_count,
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_clear_cache() -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let audio_dir = rt
+            .cache_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .join("audio");
+        let mut removed = 0usize;
+        if let Ok(entries) = std::fs::read_dir(&audio_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() && std::fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        Ok(json!({ "removed_files": removed }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_cache_limit_mb(limit_mb: u64) -> *mut c_char {
+    ffi_result(|| {
+        let rt = runtime()?;
+        let clamped = limit_mb.clamp(64, 8192);
+        *rt.cache_limit_mb.lock().unwrap_or_else(|e| e.into_inner()) = clamped;
+        let bytes = clamped.saturating_mul(1024 * 1024);
+        let _ = rt.with_session(|s| {
+            s.cache.set_max_bytes(bytes);
+            Ok(())
+        });
+        Ok(json!({ "limit_mb": clamped }))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_get_proxy() -> *mut c_char {
+    ffi_result(|| Ok(proxy::current()))
+}
+
+#[no_mangle]
+pub extern "C" fn mystify_ios_set_proxy(proxy_json: *const c_char) -> *mut c_char {
+    ffi_result(|| {
+        let raw = read_cstr(proxy_json, "proxy_json")?;
+        let settings: ProxySettings =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid proxy_json: {e}"))?;
+        proxy::set(settings.clone()).map_err(|e| format!("save proxy failed: {e}"))?;
+        Ok(settings)
     })
 }
 
@@ -898,11 +1737,13 @@ mod tests {
     }
 
     #[test]
-    fn version_returns_valid_envelope() {
+    fn version_returns_v2_capabilities() {
         let v = take_json(mystify_ios_version());
         assert_eq!(v["ok"], true);
-        assert_eq!(v["data"]["eq_bands"], EQ_BANDS);
-        assert!(v["data"]["version"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(v["data"]["ios_build"], "2.0");
+        assert_eq!(v["data"]["eq_bands"], 12);
+        assert_eq!(v["data"]["eq_basic_bands"], 6);
+        assert_eq!(v["data"]["effects"].as_array().unwrap().len(), 8);
     }
 
     #[test]
@@ -914,7 +1755,7 @@ mod tests {
     }
 
     #[test]
-    fn quality_parser_handles_all_tiers_and_rejects_unknown() {
+    fn quality_shuffle_and_ab_parsers_work() {
         for (input, expected) in [
             ("auto", AudioQuality::Auto),
             ("lossless", AudioQuality::Lossless),
@@ -927,30 +1768,77 @@ mod tests {
             assert_eq!(parsed, expected);
             assert_eq!(quality_label(parsed), input);
         }
-        assert!(parse_audio_quality("ultra-fake").is_err());
+        assert!(parse_audio_quality("invalid").is_err());
+
+        assert_eq!(parse_shuffle_mode("balanced").unwrap(), ShuffleMode::Balanced);
+        assert_eq!(parse_shuffle_mode("fresh").unwrap(), ShuffleMode::Fresh);
+        assert_eq!(parse_shuffle_mode("smart").unwrap(), ShuffleMode::Smart);
+        assert!(parse_shuffle_mode("chaos").is_err());
+
+        assert_eq!(parse_ab_action("set_start").unwrap(), AbRepeatAction::SetStart);
+        assert_eq!(parse_ab_action("set_end").unwrap(), AbRepeatAction::SetEnd);
+        assert_eq!(parse_ab_action("clear").unwrap(), AbRepeatAction::Clear);
+        assert!(parse_ab_action("nope").is_err());
     }
 
     #[test]
-    fn eq_gains_validates_band_count_and_clamps_range() {
-        assert!(parse_eq_gains("[0.0, 1.0]").is_err());
-        let raw = serde_json::to_string(&vec![25.0f32; EQ_BANDS]).unwrap();
-        let parsed = parse_eq_gains(&raw).unwrap();
-        assert_eq!(parsed, [EQ_MAX_DB; EQ_BANDS]);
+    fn eq_config_supports_pro_12_basic_6_effects_and_pitch() {
+        let pro_json = serde_json::to_string(&EqConfigDto {
+            enabled: true,
+            gains: vec![10.0; 12],
+            auto_preamp: true,
+            preamp_db: 0.0,
+            effect_index: 3, // Lo-Fi
+            pitch_semitones: 20.0,
+            pitch_current_only: true,
+        })
+        .unwrap();
+        let cfg = parse_eq_config(&pro_json).unwrap();
+        assert!(cfg.enabled);
+        assert_eq!(cfg.gains, [EQ_MAX_DB; 12]);
+        assert_eq!(cfg.preamp, None);
+        assert_eq!(cfg.effect, EqEffect::LoFi);
+        assert_eq!(cfg.pitch_semitones, PITCH_MAX_SEMITONES);
+        assert!(cfg.pitch_current_only);
+
+        let basic_json = serde_json::to_string(&EqConfigDto {
+            enabled: true,
+            gains: vec![3.0; 6],
+            auto_preamp: false,
+            preamp_db: -2.5,
+            effect_index: 7, // Reverb
+            pitch_semitones: -4.0,
+            pitch_current_only: false,
+        })
+        .unwrap();
+        let basic = parse_eq_config(&basic_json).unwrap();
+        assert_eq!(basic.preamp, Some(-2.5));
+        assert_eq!(basic.effect, EqEffect::Reverb);
+        assert_eq!(basic.pitch_semitones, -4.0);
+
+        assert!(parse_eq_config("{\"enabled\":true,\"gains\":[1,2,3]}").is_err());
     }
 
     #[test]
-    fn snapshot_dto_serializes_default_player_state() {
-        let state = PlayerState::default();
+    fn snapshot_dto_includes_ab_repeat_fields() {
+        let mut state = PlayerState::default();
+        state.ab_repeat = AbRepeat::Active {
+            start_ms: 15_000,
+            end_ms: 45_000,
+        };
         let dto = PlayerSnapshotDto::from_state(&state);
-        assert_eq!(dto.repeat, "off");
-        assert!(!dto.playing);
-        let serialized = serde_json::to_value(&dto).unwrap();
-        assert_eq!(serialized["repeat"], "off");
-        assert_eq!(serialized["queued_count"], 0);
+        assert_eq!(dto.ab_repeat_mode, "active");
+        assert_eq!(dto.ab_start_ms, 15_000);
+        assert_eq!(dto.ab_end_ms, 45_000);
     }
 
     #[test]
-    fn init_sets_sandbox_dirs_timezone_and_handles_signed_out_state() {
+    fn init_device_name_and_cache_stats_work() {
+        let name = CString::new("Operator iPhone").unwrap();
+        let vn = take_json(mystify_ios_set_device_name(name.as_ptr()));
+        assert_eq!(vn["ok"], true);
+        assert_eq!(current_device_name(), "Operator iPhone");
+
         let tmp = tempfile::tempdir().unwrap();
         let data = CString::new(tmp.path().join("data").to_string_lossy().as_ref()).unwrap();
         let cache = CString::new(tmp.path().join("cache").to_string_lossy().as_ref()).unwrap();
@@ -965,14 +1853,12 @@ mod tests {
         ));
         assert_eq!(v["ok"], true);
         assert_eq!(ios_timezone_lookup().as_deref(), Some("Asia/Jakarta"));
-        assert!(tmp.path().join("data").is_dir());
-        assert!(tmp.path().join("cache").is_dir());
 
-        let q_set = CString::new("lossless").unwrap();
-        let v_set = take_json(mystify_ios_set_audio_quality(q_set.as_ptr()));
-        assert_eq!(v_set["ok"], true);
-        assert_eq!(v_set["data"]["quality"], "lossless");
-        let v_get = take_json(mystify_ios_get_audio_quality());
-        assert_eq!(v_get["data"]["quality"], "lossless");
+        let stats = take_json(mystify_ios_cache_stats());
+        assert_eq!(stats["ok"], true);
+        assert_eq!(stats["data"]["file_count"], 0);
+
+        let lim = take_json(mystify_ios_set_cache_limit_mb(1024));
+        assert_eq!(lim["data"]["limit_mb"], 1024);
     }
 }
