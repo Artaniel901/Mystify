@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090D12">
+  <title>Mystify for iPhone (iOS) — 1-Tap Installer</title>
+  <meta name="description" content="Install Mystify for iPhone via SideStore, AltStore, Feather, TrollStore, LiveContainer, or Sideloadly. Native Rust + SwiftUI Spotify client with Connect, Jam, Liquid Glass, and 12-band Pro EQ.">
+  <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/Artaniel901/Mystify/ios-port/ios/icon-1024.png">
+  <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/Artaniel901/Mystify/ios-port/ios/icon-1024.png">
+  <style>
+    :root {
+      --bg: #080C11;
+      --surface: #111822;
+      --surface-2: #16202C;
+      --border: rgba(46, 242, 201, 0.22);
+      --border-subtle: rgba(255, 255, 255, 0.09);
+      --text: #EDF5F7;
+      --muted: #98ABB8;
+      --mint: #2EF2C9;
+      --mint-deep: #15C9A8;
+      --mint-ink: #051613;
+      --radius: 18px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background:
+        radial-gradient(640px 420px at 50% -120px, rgba(46, 242, 201, 0.16), transparent 70%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: max(28px, env(safe-area-inset-top)) 18px max(44px, env(safe-area-inset-bottom));
+    }
+
+    .hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .app-icon {
+      width: 96px;
+      height: 96px;
+      border-radius: 22px;
+      box-shadow: 0 12px 34px rgba(46, 242, 201, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.1);
+      display: block;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(1.65rem, 5vw, 2.15rem);
+      letter-spacing: -0.02em;
+      font-weight: 750;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      max-width: 520px;
+      font-size: 0.98rem;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .pill {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--mint);
+      background: rgba(46, 242, 201, 0.1);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(22, 32, 44, 0.88), rgba(14, 21, 30, 0.94));
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius);
+      padding: 20px;
+      margin-bottom: 16px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    @media (min-width: 520px) {
+      .btn-grid.two {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 50px;
+      padding: 12px 18px;
+      border-radius: 13px;
+      font-size: 0.96rem;
+      font-weight: 650;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 0.14s ease, filter 0.14s ease, border-color 0.14s ease;
+    }
+
+    .btn:active { transform: scale(0.985); }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--mint);
+      outline-offset: 2px;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--mint), var(--mint-deep));
+      color: var(--mint-ink);
+      box-shadow: 0 8px 24px rgba(46, 242, 201, 0.24);
+    }
+
+    .btn-primary:hover { filter: brightness(1.06); }
+
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--mint);
+      background: #1B2837;
+    }
+
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      border-color: var(--border-subtle);
+    }
+
+    .btn-ghost:hover {
+      border-color: rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .source-box {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+      margin-top: 12px;
+    }
+
+    .source-url {
+      flex: 1;
+      min-width: 0;
+      background: #090E14;
+      color: #CBE7E1;
+      border: 1px solid var(--border-subtle);
+      border-radius: 11px;
+      padding: 11px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      overflow-x: auto;
+      white-space: nowrap;
+      user-select: all;
+      -webkit-user-select: all;
+    }
+
+    .copy-btn {
+      flex: 0 0 auto;
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: rgba(46, 242, 201, 0.12);
+      color: var(--mint);
+      font-weight: 650;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover { background: rgba(46, 242, 201, 0.2); }
+
+    .copy-btn:focus-visible {
+      outline: 2px solid var(--mint);
+      outline-offset: 2px;
+    }
+
+    .note {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 0.84rem;
+    }
+
+    .steps {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .steps li { margin-bottom: 8px; }
+    .steps li:last-child { margin-bottom: 0; }
+    .steps strong { color: var(--text); }
+
+    .features {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .feat {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .feat strong {
+      display: block;
+      color: var(--text);
+      margin-bottom: 3px;
+      font-size: 0.9rem;
+    }
+
+    footer {
+      text-align: center;
+      margin-top: 22px;
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    footer a {
+      color: var(--mint);
+      text-decoration: none;
+    }
+
+    footer a:hover { text-decoration: underline; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .btn { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="hero">
+      <img class="app-icon" src="https://raw.githubusercontent.com/Artaniel901/Mystify/ios-port/ios/icon-1024.png" alt="Mystify iOS App Icon" width="96" height="96">
+      <h1>Mystify for iPhone</h1>
+      <p class="subtitle">Native Rust + SwiftUI Spotify client for iOS with Spotify Connect, Spotify Jam, Liquid Glass themes, and a 12-band Pro Equalizer + DSP engine.</p>
+      <div class="meta-row">
+        <span class="pill">v0.10.2 (Build 2)</span>
+        <span class="pill">iOS 16.0+ · ARM64</span>
+        <span class="pill">Open Source · MIT</span>
+      </div>
+    </header>
+
+    <section class="card" aria-labelledby="install-heading">
+      <h2 id="install-heading">1-Tap Install on iPhone</h2>
+      <div class="btn-grid">
+        <a class="btn btn-primary" href="sidestore://source?url=https://github.com/Artaniel901/Mystify/releases/download/ios-latest/altstore-source.json">
+          Add to SideStore (Auto-Updates on iPhone)
+        </a>
+      </div>
+      <div class="btn-grid two" style="margin-top: 10px;">
+        <a class="btn btn-secondary" href="altstore://source?url=https://github.com/Artaniel901/Mystify/releases/download/ios-latest/altstore-source.json">
+          Add to AltStore
+        </a>
+        <a class="btn btn-secondary" href="feather://source/https://github.com/Artaniel901/Mystify/releases/download/ios-latest/altstore-source.json">
+          Add to Feather
+        </a>
+      </div>
+      <div class="btn-grid" style="margin-top: 10px;">
+        <a class="btn btn-ghost" href="https://github.com/Artaniel901/Mystify/releases/download/ios-latest/MystifyiOS-unsigned.ipa">
+          Download Unsigned .ipa (TrollStore / LiveContainer / ESign / Sideloadly)
+        </a>
+      </div>
+
+      <div class="source-box">
+        <code id="sourceUrl" class="source-url">https://github.com/Artaniel901/Mystify/releases/download/ios-latest/altstore-source.json</code>
+        <button id="copyBtn" class="copy-btn" type="button">Copy URL</button>
+      </div>
+      <p class="note">Open this page in <strong>Safari on your iPhone</strong> for 1-tap buttons to launch SideStore, AltStore, or Feather directly.</p>
+    </section>
+
+    <section class="card" aria-labelledby="how-heading">
+      <h2 id="how-heading">How to Install</h2>
+      <ol class="steps">
+        <li><strong>SideStore / AltStore (recommended):</strong> Tap <em>Add to SideStore</em> or <em>Add to AltStore</em> above, confirm <strong>Add Source</strong>, then tap <strong>Get</strong>. Future GitHub builds show up as 1-tap updates directly on your iPhone.</li>
+        <li><strong>TrollStore / Feather / ESign / LiveContainer (no PC):</strong> Tap <em>Download Unsigned .ipa</em> in Safari, then open the file in your on-device signer.</li>
+        <li><strong>Sideloadly (Windows / macOS):</strong> Download the <code>.ipa</code> on your computer, drag it into Sideloadly, sign with your Apple ID, then enable <strong>Settings → General → VPN &amp; Device Management → Trust</strong> and <strong>Settings → Privacy &amp; Security → Developer Mode</strong> on iPhone.</li>
+      </ol>
+    </section>
+
+    <section class="card" aria-labelledby="features-heading">
+      <h2 id="features-heading">Included in iOS v2</h2>
+      <div class="features">
+        <div class="feat"><strong>Spotify Connect</strong>Transfer playback &amp; remote-control between iPhone, PC Mystify, speakers, and TVs.</div>
+        <div class="feat"><strong>Spotify Jam</strong>Start or join Jam sessions, share invite links, view participants, and manage queue controls.</div>
+        <div class="feat"><strong>Liquid Glass &amp; 8 Themes</strong>Switch Liquid Glass or Flat UI, dynamic cover accents, glass opacity, and ambient glow.</div>
+        <div class="feat"><strong>Pro EQ, DSP &amp; Pitch</strong>6/12-band equalizer, auto-preamp, 8 DSP sound effects, and real-time pitch shifter (-12..+12).</div>
+      </div>
+    </section>
+
+    <footer>
+      <a href="https://github.com/Artaniel901/Mystify">GitHub Repository</a> ·
+      <a href="https://github.com/Artaniel901/Mystify/releases/tag/ios-latest">Latest Release &amp; SHA-256</a> ·
+      Fork of <a href="https://github.com/Angelydapeely56/Mystify">Angelydapeely56/Mystify</a> (MIT)
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("copyBtn");
+      var url = document.getElementById("sourceUrl").textContent.trim();
+      btn.addEventListener("click", function () {
+        function done() {
+          btn.textContent = "Copied!";
+          setTimeout(function () { btn.textContent = "Copy URL"; }, 1800);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(done).catch(fallback);
+        } else {
+          fallback();
+        }
+        function fallback() {
+          var ta = document.createElement("textarea");
+          ta.value = url;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy"); } catch (e) {}
+          document.body.removeChild(ta);
+          done();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,21 +1,65 @@
 <div align="center">
 
-<img src="assets/logo-256.png" width="96" alt="Mystify logo">
+<img src="ios/icon-1024.png" width="96" alt="Mystify logo">
 
-# Mystify
+# Mystify (Windows & Native iOS Port)
 
-**A fast, native Spotify client for Windows — GPU-rendered in Rust with no Electron or Chromium.**
+**A fast, native Spotify client in Rust — GPU-rendered on Windows (`wgpu`) and native Rust + SwiftUI on iPhone (`iOS 16+`), with no Electron or Chromium.**
 
-[![Latest release](https://img.shields.io/github/v/release/Angelydapeely56/Mystify?style=flat-square&color=b69aff&label=release)](https://github.com/Angelydapeely56/Mystify/releases/latest)
-[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3787e5?style=flat-square)](#getting-started)
+[![iOS Latest Release](https://img.shields.io/badge/iOS%20Release-v0.10.2-2EF2C9?style=flat-square&logo=apple&logoColor=black)](https://github.com/Artaniel901/Mystify/releases/tag/ios-latest)
+[![1-Tap iPhone Installer](https://img.shields.io/badge/iPhone-1--Tap%20SideStore%20%2F%20AltStore-15C9A8?style=flat-square)](https://artaniel901.github.io/Mystify/)
+[![Upstream Release](https://img.shields.io/github/v/release/Angelydapeely56/Mystify?style=flat-square&color=b69aff&label=upstream)](https://github.com/Angelydapeely56/Mystify/releases/latest)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square)](#build-from-source)
 [![MIT license](https://img.shields.io/badge/license-MIT-48c6a9?style=flat-square)](LICENSE)
-[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Livasky)
-[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Mystify-ff5e5b?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/livasky)
 
-[**Download for Windows**](https://github.com/Angelydapeely56/Mystify/releases/latest) · [**Overview**](#about-mystify) · [**Features**](#core-features) · [**What's new**](#whats-new-in-0102) · [**Customize & Build**](#customize--build) · [**Build from source**](#build-from-source)
+[**Install on iPhone (1-Tap)**](https://artaniel901.github.io/Mystify/) · [**Download iOS `.ipa`**](https://github.com/Artaniel901/Mystify/releases/download/ios-latest/MystifyiOS-unsigned.ipa) · [**iOS Build Guide**](ios/BUILD-IOS.md) · [**Upstream Windows Releases**](https://github.com/Angelydapeely56/Mystify/releases/latest) · [**Features**](#core-features)
 
 </div>
+
+> **Fork attribution:** This repository is a fork of [Angelydapeely56/Mystify](https://github.com/Angelydapeely56/Mystify) adding a native **iOS port** (`crates/mystify-ios` + `ios/MystifyiOS`) built automatically via GitHub Actions. All original Windows desktop work and MIT license terms remain credited to the upstream Mystify authors.
+
+---
+
+## Install on iPhone (iOS 16+)
+
+Because iOS requires every `.ipa` to be signed, open the **1-Tap Installer page** in **Safari on your iPhone** or download the latest unsigned `.ipa` from [Releases (`ios-latest`)](https://github.com/Artaniel901/Mystify/releases/tag/ios-latest):
+
+[![Open 1-Tap iPhone Installer](https://img.shields.io/badge/Open%201--Tap%20iPhone%20Installer-SideStore%20%7C%20AltStore%20%7C%20Feather-2EF2C9?style=for-the-badge&logo=apple&logoColor=black)](https://artaniel901.github.io/Mystify/)
+[![Download Latest iOS IPA](https://img.shields.io/badge/Download%20Latest-.ipa%20(v0.10.2)-16202C?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Artaniel901/Mystify/releases/download/ios-latest/MystifyiOS-unsigned.ipa)
+
+### Option 1 — SideStore / AltStore / Feather (1-Tap on iPhone + Auto-Updates)
+
+1. Open **[https://artaniel901.github.io/Mystify/](https://artaniel901.github.io/Mystify/)** in Safari on your iPhone and tap **Add to SideStore**, **Add to AltStore**, or **Add to Feather** — or paste this Source URL manually inside your app:
+   ```text
+   https://github.com/Artaniel901/Mystify/releases/download/ios-latest/altstore-source.json
+   ```
+2. Tap **Get** on **Mystify**. Every new build on `ios-port` automatically updates the `ios-latest` release so you can update directly on your iPhone without a PC.
+
+### Option 2 — TrollStore / LiveContainer / ESign (Direct on iPhone, No PC)
+
+1. Download **[MystifyiOS-unsigned.ipa](https://github.com/Artaniel901/Mystify/releases/download/ios-latest/MystifyiOS-unsigned.ipa)** directly in Safari on your iPhone.
+2. Open it from **Files** → **Share** → **TrollStore / LiveContainer / ESign / Feather**.
+
+### Option 3 — Sideloadly (Windows / macOS)
+
+1. Download **[MystifyiOS-unsigned.ipa](https://github.com/Artaniel901/Mystify/releases/download/ios-latest/MystifyiOS-unsigned.ipa)** on your computer.
+2. Drag it into **Sideloadly**, connect your iPhone via USB, sign with your Apple ID, and click **Start**.
+3. On iPhone: **Settings → General → VPN & Device Management → Trust** your developer profile, and enable **Settings → Privacy & Security → Developer Mode** (iOS 16+).
+
+<details>
+<summary><b>What's included in Mystify iOS v2 (0.10.2)</b></summary>
+
+- **Spotify Connect:** Dealer WebSocket integration — register your iPhone as a Connect device, transfer playback seamlessly between iPhone, PC Mystify, speakers, and TVs, with remote volume and auto-handoff pause.
+- **Spotify Jam:** Start Jam, copy/share invite links, join via `spotify.link`/code (Listen or Control-Only), live participant list, host Queue-Only toggle, kick, and leave/end Jam.
+- **Liquid Glass & Flat UI:** 8 built-in themes (including Mystify Mint), dynamic cover-art accent colors, glass opacity, and ambient glow controls.
+- **Desktop-Parity Audio & DSP:** 6-band Basic / 12-band Pro Equalizer, Auto-Preamp, 8 DSP Sound Effects, Real-Time Pitch/Key Shifter (`-12..+12` semitones), Loudness Normalization (LUFS), 4 Shuffle modes, Smart Crossfade, Sleep Timer, A-B Repeat, Lyric Sync Offset, What's New, Friend Activity, Audio Cache manager, and Proxy settings.
+- **Native iOS Integration:** Background playback (`AVAudioSession`), Lock Screen & Control Center controls (`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`), and Apple Keychain-encrypted session storage.
+
+See [`ios/BUILD-IOS.md`](ios/BUILD-IOS.md) to build `.ipa` yourself via GitHub Actions or Xcode.
+
+</details>
+
+---
 
 <p align="center">
   <img src="docs/images/home.webp" alt="Mystify Home page in Liquid Glass layout">
@@ -37,7 +81,7 @@ Everything you expect from a daily music player lives in one native window: your
 1. Download **`Mystify-*-Setup.exe`** (Windows installer) or **`Mystify-*-Portable.exe`** (standalone, no install required) from [GitHub Releases](https://github.com/Angelydapeely56/Mystify/releases/latest).
 2. *(Optional)* Windows builds are currently unsigned. You can verify your download against **`SHA256SUMS.txt`** on the release page:
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.10.3-Setup.exe'
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.10.0-Setup.exe'
    ```
 3. Launch Mystify, sign in with your Spotify account, and pick **This computer** in **Devices** to play audio natively. *(Features like Lossless/FLAC audio require a compatible Spotify Premium plan.)*
 
@@ -114,22 +158,19 @@ Drag single songs or multi-selections onto sidebar playlists, **Liked Songs**, o
 | --- | --- | --- | --- |
 | `Ctrl+K` | Global search | `L` / `Q` | Toggle Lyrics / Queue panel |
 | `Ctrl+F` | Filter inside playlist or Settings | `Ctrl+Shift+M` | Toggle compact mini player |
-| `Ctrl+J` | Jump to currently playing track | `Ctrl+Shift+L` | Toggle floating lyrics bar |
-| `Ctrl+H` | Listening history & stats | `F11` | Toggle Full-Screen Mode |
-| `Ctrl+Z` | Undo track removal (within 30 s) | `Esc` | Close modal or overlay |
+| `Ctrl+J` | Jump to currently playing track | `F11` | Toggle Full-Screen Mode |
+| `Ctrl+H` | Listening history & stats | `Ctrl+Z` | Undo track removal (within 30 s) |
 
 ---
 
-## What's New in 0.10.3
+## What's New in 0.10.0
 
-- **Sign-in TLS root fix (#199):** Bundled `webpki-roots` alongside OS native certificates so Spotify sign-in works reliably on Windows PCs without cached newer root CAs (like `Certainly Root R1`).
-- **Bulk remove, own profile, `spotify:` links & cleaner lyrics (#192, PR #196 & #197 by @zFra65):** Remove multiple selected songs at once via the multi-select bar, `Delete`, or right-click (with 30 s `Ctrl+Z` undo); click your account card in Settings to open your own profile; toggle **Open Spotify links in Mystify** under General on Windows; and optionally hide the bottom Lyrics toolbar buttons.
-- **WebP playlist covers (#198):** Added WebP decoding and artwork download support so playlist covers served as WebP by Spotify always load.
-- **Animated Covers extension & `setCoverVideo()` fix (PR #193 by @omar-bakrr):** Fixed extension cover videos so they play independently of Spotify Canvas with clean `1:1` square rendering, and bundled the opt-in **Animated Covers** extension (off by default under Settings → Extensions).
-- **Steady lyrics & macOS lock screen (PR #194 & #195 by @zFra65):** Lyrics now scale smoothly without jumping when side panels open or close, and macOS builds can show the playing song on the lock screen and screen saver.
-- **Double-click play on recommended songs (#186):** Aligned playlist recommended song rows with the **Double-click to play songs** setting.
+- **High-Hz Liquid Glass rendering & video fixes (Issue #176):** Quality-aware Liquid Glass capture and reach reduction at Reduced/Low graphics settings, multi-monitor refresh-rate detection, and clean NV12 stride and dynamic canvas dimension handling.
+- **Smaller binary, lower RAM/VRAM & Storage UI:** OS-specific `wgpu` backends, unified `rustls` TLS (removing `native-tls` and blocking HTTP), compressed embedded locales and fonts (`~1.85 MB` smaller release binary), on-demand system font loading, tighter cover art/page/track caches, lazy-loaded listening history, plus a **Storage & Cache** breakdown with per-category Clear buttons and a Cover cache limit picker under **Settings → System**.
+- **Settings redesign & optional Discord Rich Presence (Issue #177):** Collapsible Settings subsections (auto-expanded when searching), an optional pure-Rust **Discord Rich Presence** toggle under **Settings → General** (off by default, clears on pause/close), and a Square cover shape option.
+- **Spicetify-class Extension & Theme Platform:** New `Mystify.player` (`setCoverVideo`, `setCoverImage`, `clearCoverOverride`, `setStatusBadge`), `Mystify.lyrics.registerProvider`, and native `Mystify.pages` Custom Pages APIs; URL installer, `@updateURL` update checks, Browse Community link, hot-reload polling, Slider/Color extension settings, and an Extension **Console & Inspector**; Theme Studio `@scheme` color scheme switcher, declarative `@setting` controls, WCAG contrast ratio indicator, and official TypeScript definitions (`docs/mystify.d.ts`).
 
-See [GitHub Releases](https://github.com/Angelydapeely56/Mystify/releases) for earlier versions.
+Read [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full version history.
 
 ---
 
@@ -163,12 +204,10 @@ cargo build --locked --release -p mystify
 
 Cargo outputs the binary to `target/release/Mystify.exe`.
 
-### Linux, macOS & Mobile (Android / iOS)
+### Linux & macOS (experimental source builds)
 
 > [!NOTE]
 > **Platform support:** Official prebuilt releases are **Windows-only**, and we aren't planning official releases for other operating systems right now. Mystify is still evolving and our focus is getting performance and features rock-solid on Windows first. I'm a high school student and don't have macOS hardware to test on, and maintaining official Linux packages across different NVIDIA/Vulkan driver setups adds extra overhead. That said, you're always welcome to clone the repo, build and tweak Mystify locally on Linux or macOS, and open issues or pull requests.
->
-> **Android & iOS:** A mobile version is not planned anytime soon. Between desktop being the priority, the mobile UI/background-audio work required, and stricter Google Android sideloading / developer verification rules (plus Apple's App Store and signing restrictions), Mystify is staying desktop-only for the foreseeable future.
 
 <details>
 <summary><b>Linux build steps (Ubuntu/Debian, Fedora, Arch)</b></summary>

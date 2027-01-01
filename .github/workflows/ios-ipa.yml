@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - ios-port
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+      - 'ios/BUILD-IOS.md'
   workflow_dispatch:
     inputs:
       bundle_id:
@@ -90,10 +94,17 @@ jobs:
           NOTES=$(cat <<EOF
           Automated unsigned iOS build from \`${GITHUB_SHA:0:7}\`.
 
+          ### Install on iPhone (iOS 16+)
+          - **1-Tap Installer (SideStore / AltStore / Feather — open in iPhone Safari):**
+            https://artaniel901.github.io/Mystify/
+          - **SideStore / AltStore Source URL (for auto-updates on iPhone):**
+            \`https://github.com/${GITHUB_REPOSITORY}/releases/download/ios-latest/altstore-source.json\`
+          - **Direct \`.ipa\` (TrollStore / LiveContainer / ESign / Sideloadly):**
+            https://github.com/${GITHUB_REPOSITORY}/releases/download/ios-latest/MystifyiOS-unsigned.ipa
+
+          ### Artifact Integrity
           - **File:** \`MystifyiOS-unsigned.ipa\` (${SIZE} bytes)
           - **SHA-256:** \`${SHA256}\`
-          - **SideStore / AltStore Source URL:**
-            \`https://github.com/${GITHUB_REPOSITORY}/releases/download/ios-latest/altstore-source.json\`
           EOF
           )
           if gh release view ios-latest >/dev/null 2>&1; then
